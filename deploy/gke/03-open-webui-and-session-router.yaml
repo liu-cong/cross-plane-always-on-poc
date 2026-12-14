@@ -1,0 +1,283 @@
+# Cross-Plane Always-On Agent POC: Open WebUI + Headless Session Router
+#
+# Replaces the custom gateway UI with:
+#   1. `session-router` (:8090): Headless OpenAI-compatible router mapping
+#      Open WebUI chats (`X-OpenWebUI-Chat-Id`) + model selection (ActorTemplate)
+#      to Agent Substrate actors over SPIFFE mTLS, plus thin xplane CPO passthrough.
+#   2. `open-webui` (:8080): Stock Open WebUI (`ghcr.io/open-webui/open-webui:main`)
+#      owning zero-wake chat history and connecting to `http://session-router:8090/v1`
+#      with `ENABLE_FORWARD_USER_INFO_HEADERS=True`.
+#
+# Expects in the target namespace (`llm-d-agent-substrate` by default):
+#   - Secret `hermes-api-key` (`HERMES_API_KEY`)
+#   - ConfigMap `interactive-egress-policy` (`egress-policy.yaml`)
+#   - Namespace label `ate.dev/api-access=true`
+#   - Agent Substrate access policy granting `editor` on `${INTERACTIVE_ATESPACE}`
+#     to `user:system:serviceaccount:<namespace>:session-router`
+#   - SPIFFE ID `spiffe://cluster.local/ns/<namespace>/sa/session-router` on
+#     `atenet-router`'s `--ingress-allowed-spiffe-ids` allowlist
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: session-router
+  labels:
+    app: session-router
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: session-router
+  labels:
+    app: session-router
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: session-router
+  template:
+    metadata:
+      labels:
+        app: session-router
+        app.kubernetes.io/part-of: cross-plane-always-on-poc
+        llm-d.ai/guide: ${GUIDE_NAME}
+    spec:
+      serviceAccountName: session-router
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: session-router
+          image: ${SESSION_ROUTER_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8090
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8090"
+            - name: CPO_ADMIN_URL
+              value: "http://cpo:9090"
+            - name: LOCAL_DEMO_MODE
+              value: "0"
+            - name: ATENET_ADDR
+              value: "${ATENET_ADDR}"
+            - name: ROUTER_CERT_DIR
+              value: "/run/router-client"
+            - name: ATE_API_ENDPOINT
+              value: "${GATEWAY_ATE_API_ENDPOINT}"
+            - name: ATE_TOKEN_FILE
+              value: "/var/run/ate/token"
+            - name: ATESPACE
+              value: "${INTERACTIVE_ATESPACE}"
+            - name: ACTOR_TEMPLATE
+              value: "${ACTOR_TEMPLATE}"
+            - name: EGRESS_POLICY_PATH
+              value: "/etc/session-router/egress-policy.yaml"
+            - name: HERMES_KEY_FILE
+              value: "/var/run/secrets/hermes/HERMES_API_KEY"
+            - name: MODEL_NAME
+              value: "${MODEL_NAME}"
+            - name: INFERENCE_OBJECTIVE
+              value: "premium-traffic"
+            - name: SESSION_ID_HEADER
+              value: "X-Session-Id"
+            - name: IDLE_TIMEOUT_SECONDS
+              value: "60"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: router-client
+              mountPath: /run/router-client
+              readOnly: true
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: hermes-key
+              mountPath: /var/run/secrets/hermes
+              readOnly: true
+            - name: egress-policy
+              mountPath: /etc/session-router
+              readOnly: true
+      volumes:
+        - name: router-client
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: router-ca.pem
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+        - name: hermes-key
+          secret:
+            secretName: hermes-api-key
+            defaultMode: 0440
+        - name: egress-policy
+          configMap:
+            name: interactive-egress-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: session-router
+  labels:
+    app: session-router
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  type: ClusterIP
+  selector:
+    app: session-router
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: open-webui-data
+  labels:
+    app: open-webui
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-webui
+  labels:
+    app: open-webui
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: open-webui
+  template:
+    metadata:
+      labels:
+        app: open-webui
+        app.kubernetes.io/part-of: cross-plane-always-on-poc
+        llm-d.ai/guide: ${GUIDE_NAME}
+    spec:
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: open-webui
+          image: ${OPEN_WEBUI_IMAGE}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: OPENAI_API_BASE_URLS
+              value: "http://session-router:8090/v1"
+            - name: OPENAI_API_KEY
+              value: "session-router-internal"
+            - name: ENABLE_FORWARD_USER_INFO_HEADERS
+              value: "True"
+            - name: ENABLE_OLLAMA_API
+              value: "False"
+            - name: WEBUI_AUTH
+              value: "False"
+            - name: DATA_DIR
+              value: "/app/backend/data"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          volumeMounts:
+            - name: open-webui-data
+              mountPath: /app/backend/data
+      volumes:
+        - name: open-webui-data
+          persistentVolumeClaim:
+            claimName: open-webui-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: open-webui
+  labels:
+    app: open-webui
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  type: ClusterIP
+  selector:
+    app: open-webui
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

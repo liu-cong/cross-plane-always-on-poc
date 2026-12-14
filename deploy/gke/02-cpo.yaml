@@ -1,0 +1,146 @@
+# Cross-Plane Always-On Agent POC: Shared `xplane` CPO (Topology 1)
+#
+# Coordinates:
+#   - Plane A: Mid-LLM actor suspend + prewarm + idempotent replay store keyed
+#     by `X-Agent-Call-Id` via `ateapi-http` (or `kubectl-ate`) against Agent
+#     Substrate (`--in-actor-replay=true --prewarm-mode=open-loop-timer`).
+#   - Plane B: Mid-tool KV cache offload + prewarm via llm-d-router
+#     SessionControlAPI (`/v1alpha/sessions/{id}/{archive,prefetch}`).
+#   - Admin & observability APIs (`:9090`) consumed by `session-router`:
+#     `GET/POST /v1alpha/config`, `GET /v1alpha/metrics`, `GET /v1alpha/events`.
+#
+# Aligned with `github.com/liu-cong/xplane/examples/in-actor-replay/xplane-topo1.yaml`.
+#
+# Expects:
+#   - ServiceAccount `cpo` granted `editor` on `${INTERACTIVE_ATESPACE}` in
+#     Agent Substrate access policy (or sharing `session-router` permissions).
+#   - Namespace label `ate.dev/api-access=true`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cpo
+  template:
+    metadata:
+      labels:
+        app: cpo
+        app.kubernetes.io/part-of: cross-plane-always-on-poc
+    spec:
+      serviceAccountName: cpo
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: xplane
+          image: ${XPLANE_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - --addr=:8085
+            - --admin-addr=:9090
+            - --infer-mode=direct-sync
+            - --infer-url=http://router-predictor-proxy:8086
+            - --router-plugin-url=http://router-predictor-proxy:8086
+            - --actor-backend=${CPO_ACTOR_BACKEND}
+            - --ate-endpoint=${ATE_API_ENDPOINT}
+            - --ate-token-file=/var/run/ate/token
+            - --kv-backend=session-control
+            - --session-control-url=${SESSION_CONTROL_URL}
+            - --atespace=${INTERACTIVE_ATESPACE}
+            - --atespaces=${INTERACTIVE_ATESPACE}
+            - --wake-url-template=${WAKE_URL_TEMPLATE}
+            - --in-actor-replay=true
+            - --prewarm-mode=open-loop-timer
+            - --prewarm-lead-ms=400
+            - --suspend-threshold-ms=500
+            - --kv-offload-threshold-ms=1500
+            - --replay-max-entries=4096
+            - --replay-max-bytes=67108864
+            - --replay-ttl=10m
+            - --drain-delay=2s
+            - --shutdown-grace=25s
+          ports:
+            - name: data
+              containerPort: 8085
+              protocol: TCP
+            - name: admin
+              containerPort: 9090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  type: ClusterIP
+  selector:
+    app: cpo
+  ports:
+    - name: data
+      port: 8085
+      targetPort: data
+      protocol: TCP
+    - name: admin
+      port: 9090
+      targetPort: admin
+      protocol: TCP

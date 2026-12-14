@@ -1,0 +1,46 @@
+flowchart TB
+  subgraph UI["UI & Session Routing"]
+    direction LR
+    User(["User Browser"]) -->|Chat UI| WebUI["Open WebUI"]
+    WebUI -->|OpenAI SSE| Router["Session Router"]
+  end
+
+  subgraph Leg["Legend"]
+    direction LR
+    LegExisting["Existing (Off-the-Shelf)"] ~~~ LegAdapter["New (Thin Adapter)"]
+  end
+
+  subgraph Exec["Always-On Sandboxed Agent Execution"]
+    direction LR
+    subgraph Runtime["Actor Runtime"]
+      direction LR
+      Substrate["Agent Substrate"] -->|Checkpoint / Route| Harness["Agent Harness"]
+    end
+
+    subgraph Inference["Inference Plane"]
+      direction LR
+      LLMD["llm-d-router + vLLM"]
+    end
+
+    Harness -->|OpenAI API| LLMD
+  end
+
+  subgraph Obs["Observability"]
+    direction LR
+    Prom["Prometheus & Grafana"]
+  end
+
+  Router -->|mTLS via atenet-router| Substrate
+  Router -.->|Idle Suspend /<br/>On-Demand Resume| Substrate
+  Substrate -.->|Metrics| Prom
+  LLMD -.->|Metrics| Prom
+
+  classDef userNode fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#0f172a
+  classDef existing fill:#e8f0fe,stroke:#1d4ed8,stroke-width:2px,color:#0f172a
+  classDef adapter fill:#fef3c7,stroke:#d97706,stroke-width:2px,stroke-dasharray:6 3,color:#78350f
+  classDef clusterBox fill:#f6f7fb,stroke:#94a3b8,stroke-width:1px,color:#334155
+
+  class User userNode
+  class WebUI,Substrate,Harness,LLMD,Prom,LegExisting existing
+  class Router,LegAdapter adapter
+  class UI,Leg,Exec,Runtime,Inference,Obs clusterBox

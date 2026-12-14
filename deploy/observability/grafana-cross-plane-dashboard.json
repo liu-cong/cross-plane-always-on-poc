@@ -1,0 +1,434 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Cross-Plane Always-On Agent Observability: vLLM HBM Prefix Cache, Host-DRAM KV Offload (CPU_to_GPU / GPU_to_CPU), llm-d EPP Queue & TTFT, and xplane metrics (actor_suspends, replay_hits, kv_offloads, kv_prewarms via Prometheus or /api/cpo/metrics).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "panels": [],
+      "title": "Plane B: vLLM Prefix Cache & Host-DRAM KV Offload",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Ratio of vLLM prefix cache hit tokens to prefix cache queried tokens across decode pods.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 1,
+          "max": 1,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.4 },
+              { "color": "green", "value": 0.75 }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 1 },
+      "id": 2,
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(vllm:prefix_cache_hits_total{namespace=~\"$namespace\"}[2m])) / clamp_min(sum(rate(vllm:prefix_cache_queries_total{namespace=~\"$namespace\"}[2m])), 1)",
+          "legendFormat": "HBM Prefix Cache Hit Rate",
+          "refId": "A"
+        }
+      ],
+      "title": "vLLM HBM Prefix Cache Hit Rate",
+      "type": "gauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Time series of vLLM HBM prefix cache hit rate and token throughput.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 15, "lineWidth": 2 },
+          "max": 1,
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 1 },
+      "id": 3,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(vllm:prefix_cache_hits_total{namespace=~\"$namespace\"}[1m])) / clamp_min(sum(rate(vllm:prefix_cache_queries_total{namespace=~\"$namespace\"}[1m])), 1)",
+          "legendFormat": "Prefix Cache Hit Rate",
+          "refId": "A"
+        }
+      ],
+      "title": "vLLM HBM Prefix Cache Hit Rate Over Time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Host-DRAM KV cache offload and prefetch bandwidth across GPU_to_CPU and CPU_to_GPU transfers.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 20, "lineWidth": 2 },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 1 },
+      "id": 4,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate({__name__=~\"vllm:kv_offload_.*_bytes_total\", transfer_type=\"GPU_to_CPU\", namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "GPU_to_CPU (Offload to DRAM)",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate({__name__=~\"vllm:kv_offload_.*_bytes_total\", transfer_type=\"CPU_to_GPU\", namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "CPU_to_GPU (Prefetch to HBM)",
+          "refId": "B"
+        }
+      ],
+      "title": "Host-DRAM KV Offload (GPU_to_CPU / CPU_to_GPU)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "id": 5,
+      "panels": [],
+      "title": "llm-d EPP Queue & Inference Latency (TTFT)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Running and queued requests observed by vLLM decode pool and llm-d EPP.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 15, "lineWidth": 2 },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "id": 6,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(vllm:num_requests_waiting{namespace=~\"$namespace\"})",
+          "legendFormat": "vLLM Waiting Queue",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(vllm:num_requests_running{namespace=~\"$namespace\"})",
+          "legendFormat": "vLLM Running Requests",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(inference_pool_running_requests{namespace=~\"$namespace\"})",
+          "legendFormat": "llm-d EPP Active Requests",
+          "refId": "C"
+        }
+      ],
+      "title": "llm-d EPP & vLLM Request Queue Depth",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Time-to-First-Token (TTFT) p50, p95, and mean across vLLM decode pods.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "id": 7,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "TTFT p50",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "TTFT p95",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(vllm:time_to_first_token_seconds_sum{namespace=~\"$namespace\"}[2m])) / clamp_min(sum(rate(vllm:time_to_first_token_seconds_count{namespace=~\"$namespace\"}[2m])), 1)",
+          "legendFormat": "TTFT Mean",
+          "refId": "C"
+        }
+      ],
+      "title": "llm-d / vLLM Time to First Token (TTFT)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "id": 8,
+      "panels": [],
+      "title": "xplane Cross-Plane Decisions",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Cumulative Plane A mid-LLM actor suspends triggered by xplane (JSON key: actor_suspends / actor_suspends_triggered).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 19 },
+      "id": 9,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(xplane_actor_suspends_triggered_total{namespace=~\"$namespace\"}) or sum(actor_suspends{namespace=~\"$namespace\"})",
+          "legendFormat": "actor_suspends",
+          "refId": "A"
+        }
+      ],
+      "title": "xplane Actor Suspends (Plane A)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Cumulative Plane A idempotent replay hits served after actor suspend/resume (JSON key: replay_hits).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 19 },
+      "id": 10,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(xplane_replay_hits_total{namespace=~\"$namespace\"}) or sum(replay_hits{namespace=~\"$namespace\"})",
+          "legendFormat": "replay_hits",
+          "refId": "A"
+        }
+      ],
+      "title": "xplane Replay Hits (Plane A)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Cumulative Plane B mid-tool KV offloads triggered via SessionControlAPI (JSON key: kv_offloads / kv_offloads_triggered).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 19 },
+      "id": 11,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(xplane_kv_offloads_triggered_total{namespace=~\"$namespace\"}) or sum(kv_offloads{namespace=~\"$namespace\"})",
+          "legendFormat": "kv_offloads",
+          "refId": "A"
+        }
+      ],
+      "title": "xplane KV Offloads (Plane B)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Cumulative Plane B KV prewarm/prefetch calls triggered ahead of tool completion (JSON key: kv_prewarms / kv_prefetches_triggered).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 19 },
+      "id": 12,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(xplane_kv_prefetches_triggered_total{namespace=~\"$namespace\"}) or sum(kv_prewarms{namespace=~\"$namespace\"})",
+          "legendFormat": "kv_prewarms",
+          "refId": "A"
+        }
+      ],
+      "title": "xplane KV Prewarms (Plane B)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "Rate of Plane A (actor_suspends, replay_hits) and Plane B (kv_offloads, kv_prewarms) optimization actions.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "id": 13,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(xplane_actor_suspends_triggered_total{namespace=~\"$namespace\"}[1m])) or sum(rate(actor_suspends{namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "actor_suspends/s",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(xplane_replay_hits_total{namespace=~\"$namespace\"}[1m])) or sum(rate(replay_hits{namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "replay_hits/s",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(xplane_kv_offloads_triggered_total{namespace=~\"$namespace\"}[1m])) or sum(rate(kv_offloads{namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "kv_offloads/s",
+          "refId": "C"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(xplane_kv_prefetches_triggered_total{namespace=~\"$namespace\"}[1m])) or sum(rate(kv_prewarms{namespace=~\"$namespace\"}[1m]))",
+          "legendFormat": "kv_prewarms/s",
+          "refId": "D"
+        }
+      ],
+      "title": "xplane Decision Rates (actor_suspends, replay_hits, kv_offloads, kv_prewarms)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "tags": ["cross-plane", "llm-d", "agent-substrate", "xplane", "vllm"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": false, "text": "Prometheus", "value": "Prometheus" },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Prometheus",
+        "multi": false,
+        "name": "DS_PROMETHEUS",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "type": "datasource"
+      },
+      {
+        "current": { "selected": false, "text": "llm-d-agent-substrate", "value": "llm-d-agent-substrate" },
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "hide": 0,
+        "includeAll": true,
+        "label": "Namespace",
+        "multi": false,
+        "name": "namespace",
+        "options": [],
+        "query": "label_values(vllm:prefix_cache_hits_total, namespace)",
+        "refresh": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-15m", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Cross-Plane Always-On Agents (Plane A + Plane B)",
+  "uid": "cross-plane-always-on-agents",
+  "version": 1
+}

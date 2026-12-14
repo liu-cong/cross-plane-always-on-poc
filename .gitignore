@@ -1,0 +1,33 @@
+# Python caches and environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Go build outputs and binaries
+/bin/
+/router-plugin/router-predictor-proxy
+*.test
+*.out
+coverage.out
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Scratch / temporary files
+tmp/
+*.tmp
+*.log
+.env
+.env.local

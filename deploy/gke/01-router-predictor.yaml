@@ -1,0 +1,103 @@
+# Cross-Plane Always-On Agent POC: llm-d Router Predictor Proxy
+#
+# Sits in front of the llm-d Inference Gateway / vLLM decode pool, running
+# TraceLab-calibrated LLM & Tool latency predictors (`PreRequest` and
+# `ResponseComplete` hooks) and attaching advisory headers:
+#   - X-LLM-Wait-Estimate-Ms, X-LLM-Queue-Depth, X-CPO-Suspend-Recommended
+#   - X-Tool-Wait-Estimate-Ms, X-Tool-Predicted-Name, X-KV-Offload-Recommended,
+#     X-KV-Prewarm-Delay-Ms
+#
+# Substitute `${ROUTER_PREDICTOR_IMAGE}` and `${UPSTREAM_LLMD_URL}` before apply.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router-predictor-proxy
+  labels:
+    app: router-predictor-proxy
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: router-predictor-proxy
+  template:
+    metadata:
+      labels:
+        app: router-predictor-proxy
+        app.kubernetes.io/part-of: cross-plane-always-on-poc
+    spec:
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: router-predictor-proxy
+          image: ${ROUTER_PREDICTOR_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8086
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8086"
+            - name: UPSTREAM_URL
+              value: "${UPSTREAM_LLMD_URL}"
+            - name: DATASET_PATH
+              value: "/etc/tracelab/replay_sessions.jsonl.gz"
+            - name: MOCK_BACKEND
+              value: "false"
+            - name: SUSPEND_THRESHOLD_MS
+              value: "500"
+            - name: KV_OFFLOAD_THRESHOLD_MS
+              value: "1500"
+            - name: KV_PREWARM_LEAD_MS
+              value: "250"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: tracelab-dataset
+              mountPath: /etc/tracelab
+              readOnly: true
+      volumes:
+        - name: tracelab-dataset
+          configMap:
+            name: tracelab-replay-dataset
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: router-predictor-proxy
+  labels:
+    app: router-predictor-proxy
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  type: ClusterIP
+  selector:
+    app: router-predictor-proxy
+  ports:
+    - name: http
+      port: 8086
+      targetPort: http
+      protocol: TCP

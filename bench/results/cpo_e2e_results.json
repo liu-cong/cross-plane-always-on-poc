@@ -1,0 +1,532 @@
+{
+  "generated_at_utc": "2026-12-14T15:55:10Z",
+  "orchestrator": "xplane-topology-1",
+  "cpo_url": "http://127.0.0.1:33657",
+  "cpo_admin_url": "http://127.0.0.1:54477",
+  "cpo_health": {
+    "draining": false,
+    "infer_breaker": "closed",
+    "ok": true,
+    "tool_breaker": "closed",
+    "uptime_s": 0.1
+  },
+  "host_env": {
+    "cpu_count": 24,
+    "load_avg_1m_5m_15m": [
+      1.35,
+      1.97,
+      2.34
+    ]
+  },
+  "config": {
+    "rounds_per_run": 10,
+    "repeats": 5,
+    "interleaved": true,
+    "wake_retry_delay_ms": 30.0,
+    "demo_delay_ms": 25
+  },
+  "modes": {
+    "baseline": {
+      "runs": 5,
+      "total_rounds": 50,
+      "total_errors": 0,
+      "total_suspend_events": 0,
+      "total_replay_hits": 0,
+      "turn_p50_median_ms": 28.4,
+      "turn_p50_min_ms": 28.32,
+      "turn_p50_max_ms": 28.68,
+      "replay_hit_p50_median_ms": null,
+      "per_run": [
+        {
+          "repeat_index": 0,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.4,
+          "turn_p90_ms": 28.94,
+          "turn_mean_ms": 28.6,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 1,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.52,
+          "turn_p90_ms": 28.76,
+          "turn_mean_ms": 28.53,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 2,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.32,
+          "turn_p90_ms": 28.92,
+          "turn_mean_ms": 28.47,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 1.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 3,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.38,
+          "turn_p90_ms": 28.75,
+          "turn_mean_ms": 28.49,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 1.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 4,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.68,
+          "turn_p90_ms": 29.25,
+          "turn_mean_ms": 28.81,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 1.0,
+            "response_plane_b_triggers": 0.0
+          }
+        }
+      ]
+    },
+    "plane_a_actor_only": {
+      "runs": 5,
+      "total_rounds": 50,
+      "total_errors": 0,
+      "total_suspend_events": 50,
+      "total_replay_hits": 50,
+      "turn_p50_median_ms": 34.56,
+      "turn_p50_min_ms": 34.42,
+      "turn_p50_max_ms": 34.93,
+      "replay_hit_p50_median_ms": 1.41,
+      "per_run": [
+        {
+          "repeat_index": 0,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.93,
+          "turn_p90_ms": 36.29,
+          "turn_mean_ms": 35.22,
+          "replay_hit_p50_ms": 1.57,
+          "replay_hit_mean_ms": 1.6,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 1,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.56,
+          "turn_p90_ms": 34.68,
+          "turn_mean_ms": 34.5,
+          "replay_hit_p50_ms": 1.29,
+          "replay_hit_mean_ms": 1.32,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 2,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.91,
+          "turn_p90_ms": 35.22,
+          "turn_mean_ms": 34.79,
+          "replay_hit_p50_ms": 1.41,
+          "replay_hit_mean_ms": 1.4,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 3,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.42,
+          "turn_p90_ms": 34.52,
+          "turn_mean_ms": 34.41,
+          "replay_hit_p50_ms": 1.34,
+          "replay_hit_mean_ms": 1.36,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        },
+        {
+          "repeat_index": 4,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.55,
+          "turn_p90_ms": 35.34,
+          "turn_mean_ms": 34.88,
+          "replay_hit_p50_ms": 1.41,
+          "replay_hit_mean_ms": 1.49,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 0.0,
+            "kv_prewarms": 0.0,
+            "response_plane_b_triggers": 0.0
+          }
+        }
+      ]
+    },
+    "plane_b_kv_only": {
+      "runs": 5,
+      "total_rounds": 50,
+      "total_errors": 0,
+      "total_suspend_events": 0,
+      "total_replay_hits": 0,
+      "turn_p50_median_ms": 28.52,
+      "turn_p50_min_ms": 28.42,
+      "turn_p50_max_ms": 28.82,
+      "replay_hit_p50_median_ms": null,
+      "per_run": [
+        {
+          "repeat_index": 0,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.42,
+          "turn_p90_ms": 28.74,
+          "turn_mean_ms": 28.51,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 1,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.75,
+          "turn_p90_ms": 29.39,
+          "turn_mean_ms": 28.92,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 2,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.82,
+          "turn_p90_ms": 29.06,
+          "turn_mean_ms": 28.85,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 3,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.51,
+          "turn_p90_ms": 28.85,
+          "turn_mean_ms": 28.58,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 4,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 0,
+          "replay_hits": 0,
+          "turn_p50_ms": 28.52,
+          "turn_p90_ms": 28.76,
+          "turn_mean_ms": 28.51,
+          "replay_hit_p50_ms": null,
+          "replay_hit_mean_ms": null,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 0.0,
+            "actor_prewarms": 0.0,
+            "replay_hits": 0.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        }
+      ]
+    },
+    "combined_cross_plane": {
+      "runs": 5,
+      "total_rounds": 50,
+      "total_errors": 0,
+      "total_suspend_events": 50,
+      "total_replay_hits": 50,
+      "turn_p50_median_ms": 34.62,
+      "turn_p50_min_ms": 34.3,
+      "turn_p50_max_ms": 34.86,
+      "replay_hit_p50_median_ms": 1.4,
+      "per_run": [
+        {
+          "repeat_index": 0,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.69,
+          "turn_p90_ms": 36.62,
+          "turn_mean_ms": 35.1,
+          "replay_hit_p50_ms": 1.4,
+          "replay_hit_mean_ms": 1.47,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 9.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 1,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.3,
+          "turn_p90_ms": 34.64,
+          "turn_mean_ms": 34.35,
+          "replay_hit_p50_ms": 1.27,
+          "replay_hit_mean_ms": 1.27,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 10.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 2,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.62,
+          "turn_p90_ms": 35.08,
+          "turn_mean_ms": 34.63,
+          "replay_hit_p50_ms": 1.42,
+          "replay_hit_mean_ms": 1.48,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 10.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 3,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.86,
+          "turn_p90_ms": 37.5,
+          "turn_mean_ms": 35.83,
+          "replay_hit_p50_ms": 1.43,
+          "replay_hit_mean_ms": 1.55,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 10.0,
+            "response_plane_b_triggers": 10.0
+          }
+        },
+        {
+          "repeat_index": 4,
+          "rounds_requested": 10,
+          "ok_rounds": 10,
+          "error_count": 0,
+          "suspend_events": 10,
+          "replay_hits": 10,
+          "turn_p50_ms": 34.46,
+          "turn_p90_ms": 34.98,
+          "turn_mean_ms": 34.59,
+          "replay_hit_p50_ms": 1.37,
+          "replay_hit_mean_ms": 1.39,
+          "cpo_metrics_delta": {
+            "direct_sync_requests": 10.0,
+            "actor_suspends": 10.0,
+            "actor_prewarms": 10.0,
+            "replay_hits": 10.0,
+            "kv_offloads": 10.0,
+            "kv_prewarms": 10.0,
+            "response_plane_b_triggers": 10.0
+          }
+        }
+      ]
+    }
+  },
+  "managed_stack": {
+    "xplane_binary": "$XPLANE_DIR/bin/xplane",
+    "vcs.revision": "5be6240099fd589b35eebc094f8f25cb49ec4879",
+    "vcs.modified": false,
+    "router_proxy_binary": "router-plugin/router-predictor-proxy",
+    "mock_backend": true,
+    "mock_ateapi": true,
+    "ateapi_suspend_calls": 100,
+    "ateapi_resume_calls": 100
+  }
+}
