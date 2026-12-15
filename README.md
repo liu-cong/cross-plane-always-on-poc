@@ -11,23 +11,23 @@ This repository solves single-actor suspension in a co-located topology without 
 - **POC-only TraceLab latency predictor ([`router-plugin/`](router-plugin/))** emits `X-LLM-Wait-Estimate-Ms` at `PreRequest` and `X-Tool-Wait-Estimate-Ms` at `ResponseComplete`. The hooks follow `llm-d-router` EPP callback semantics and ship here as the standalone `router-predictor-proxy`. This TraceLab lookup predictor is **for this POC experiment only**; a production-grade online/ML predictor is follow-up work.
 - **Shared `xplane` orchestrator (`https://github.com/liu-cong/xplane`, commit `5be62400`, Topology 1 mode)** buffers upstream LLM responses in its thread-safe replay store (`pkg/replay/store.go`) keyed by deterministic `X-Agent-Call-Id`, suspends and prewarms actors on Plane A, and offloads/prewarms KV cache on Plane B (`--infer-mode=direct-sync --in-actor-replay=true --actor-backend=ateapi-http --kv-backend=session-control --admin-addr=:9090`).
 - **Transparent in-actor retry hook ([`actor-shim/cpo_retry_hook.py`](actor-shim/cpo_retry_hook.py))** stamps `X-Agent-Call-Id` and recovers from mid-LLM `SuspendActor` TCP drops (`tunnel.Deactivate()`) or `503 X-CPO-Suspended: true` responses via `xplane`'s in-memory replay store with zero duplicate upstream LLM calls (verified live on GKE across all 6 Plane A/Combined cells: `replay_hits == actor_suspends`).
-- **Open WebUI + Headless Session Router ([`session-router/`](session-router/)) + Grafana ([`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json))** replaces custom chat UI and dashboard code completely: Open WebUI owns zero-wake chat history and uses `GET /v1/models` as the Harness Runtime picker (`ENABLE_FORWARD_USER_INFO_HEADERS=True`), `session-router/server.py` maps `X-OpenWebUI-Chat-Id` to deterministic Agent Substrate actors with SPIFFE mTLS, SSE tool-progress Markdown deltas, `IdleSuspender`, and `/api/cpo/*` passthrough, and Prometheus/Grafana visualizes live vLLM, `llm-d` EPP, Substrate, and `xplane` telemetry.
+- **LibreChat (MIT) + Headless Session Router ([`session-router/`](session-router/)) + Grafana ([`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json))** replaces custom chat UI and dashboard code completely: LibreChat (MIT-licensed, official Helm chart, OIDC/SSO) owns zero-wake MongoDB chat history and uses `GET /v1/models` as the Harness Runtime picker (`librechat.yaml` `endpoints.custom` forwarding `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`), `session-router/server.py` maps `X-Session-Id` to deterministic Agent Substrate actors with SPIFFE mTLS, SSE tool-progress Markdown deltas, `IdleSuspender`, and `/api/cpo/*` passthrough, and Prometheus/Grafana visualizes live vLLM, `llm-d` EPP, Substrate, and `xplane` telemetry.
 
 ![Cross-Plane Always-On Agent Architecture](docs/images/architecture_overview.png)
 
 ### Reusable Stack vs. New Components
 
-Replacing our earlier custom UI/gateway with Open WebUI + Prometheus/Grafana cut UI and session-routing glue by **91.7%** (`8,304 -> 691` LoC in `session-router/server.py`, `~700` LoC). The stack combines existing off-the-shelf building blocks with one new reusable orchestrator (`xplane`) and two thin co-located topology adapters/shims (`session-router/` and `actor-shim/cpo_retry_hook.py`), folding the POC-only TraceLab latency predictor into `llm-d-router`'s hook model:
+Replacing our earlier custom UI/gateway with LibreChat (MIT) + Prometheus/Grafana cut UI and session-routing glue by **91.7%** (`8,304 -> 691` LoC in `session-router/server.py`, `~700` LoC). The stack combines existing off-the-shelf building blocks with one new reusable orchestrator (`xplane`) and two thin co-located topology adapters/shims (`session-router/` and `actor-shim/cpo_retry_hook.py`), folding the POC-only TraceLab latency predictor into `llm-d-router`'s hook model:
 
 | Component | Status | Role | Why Built or Reused |
 | :--- | :--- | :--- | :--- |
-| **Open WebUI** | Existing (Off-the-Shelf) | Zero-wake chat UI, conversation DB, and `GET /v1/models` Harness Runtime picker (`ENABLE_FORWARD_USER_INFO_HEADERS=True`). | Eliminates custom HTML/JS/CSS frontend and transcript DB; cuts UI/gateway glue by `91.7%` (`8,304 -> 691` LoC). |
+| **LibreChat (MIT)** | Existing (Off-the-Shelf) | Zero-wake chat UI, MongoDB conversation DB, official Helm chart, OIDC/SSO, and `GET /v1/models` Harness Runtime picker (`librechat.yaml` `endpoints.custom` forwarding `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`). | Eliminates custom HTML/JS/CSS frontend and transcript DB under a permissive MIT license; cuts UI/gateway glue by `91.7%` (`8,304 -> 691` LoC). |
 | **Agent Substrate** | Existing (Off-the-Shelf) | `ate-api-server`, `atenet-router`, `atenet-egress`, and gVisor `SNAPSHOT_FIDELITY_MEMORY` `SuspendActor` / `ResumeActor` (`0 vCPU / 0 GiB`). | Upstream sandbox lifecycle and SPIFFE mTLS networking plane. |
 | **Agent Harness (Hermes Agent / OpenCode)** | Existing (Off-the-Shelf) | Runs unmodified Hermes Agent and OpenCode inside each `2 vCPU / 4 GiB` gVisor sandbox in the co-located Topology 1 architecture. | Zero harness fork required; standard OpenAI chat clients work unchanged. |
 | **`llm-d-router` + `vLLM`** (with POC-only TraceLab predictor plugin in [`router-plugin/`](router-plugin/)) | Existing (Off-the-Shelf) + POC Predictor | EPP `SessionControlAPI` (`/v1alpha/sessions/{id}/{archive,prefetch}`), `vLLM` `OffloadingConnector` for GPU HBM <-> Host-DRAM KV tiering, and the **POC-experiment-only** TraceLab predictor (`router-plugin/`, run standalone as `router-predictor-proxy`) emitting `PreRequest` (`E[T_llm]`) and `ResponseComplete` (`E[T_tool]`) latency hints. | Upstream inference serving and tiered KV offload/prefetch. The TraceLab predictor is strictly for this POC experiment; a production-grade online/ML predictor is follow-up work. |
 | **Prometheus & Grafana** | Existing (Off-the-Shelf) | Scrapes `/metrics` from `vLLM`, `llm-d` EPP, Agent Substrate, and `xplane` into [`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json). | Replaces bespoke JavaScript dashboard charts with standard observability. |
 | **`xplane` (Topology 1)** (`github.com/liu-cong/xplane`) | **New (Reusable)** | Thread-safe `X-Agent-Call-Id` replay store (zero duplicate upstream LLM dispatch), detached upstream LLM calls, Plane A `AteAPI` suspend/prewarm, and Plane B `SessionControlAPI` KV offload/prefetch. | Core reusable cross-plane orchestrator coordinating both idle windows without duplicate upstream inference. |
-| **Session Router** ([`session-router/`](session-router/)) | **New (Topology Adapter / Shim)** | `691` LoC (`~700` LoC) OpenAI-compatible router: `/v1/models`, `X-OpenWebUI-Chat-Id` -> actor mapping, SPIFFE mTLS, SSE tool-progress Markdown deltas, `IdleSuspender`, `/api/cpo/*` passthrough. | Thin headless adapter bridging Open WebUI to Agent Substrate actors without owning a UI or chat DB. |
+| **Session Router** ([`session-router/`](session-router/)) | **New (Topology Adapter / Shim)** | `691` LoC (`~700` LoC) OpenAI-compatible router: `/v1/models`, `X-Session-Id` -> actor mapping, SPIFFE mTLS, SSE tool-progress Markdown deltas, `IdleSuspender`, `/api/cpo/*` passthrough. | Thin headless adapter bridging LibreChat to Agent Substrate actors without owning a UI or chat DB. |
 | **Retry Hook** ([`actor-shim/cpo_retry_hook.py`](actor-shim/cpo_retry_hook.py)) | **New (Topology Adapter / Shim)** | In-actor `httpx`/`aiohttp` shim stamping deterministic `X-Agent-Call-Id` and retrying mid-LLM `tunnel.Deactivate()` TCP drops or `503 X-CPO-Suspended: true`. | Prevents unmodified synchronous harnesses from crashing or duplicating LLM calls across mid-LLM `SuspendActor`. |
 
 > **Scope note:** This POC implements the co-located Topology 1 variant of the [Cross-Plane Always-On Agent Co-Design Doc](https://docs.google.com/document/d/1LoRJpnDmBof1hgrDYo0T_aYr9jYO7ubMhiL1Ybmd2Mg/edit?usp=drivesdk&resourcekey=0-As34s4cNFZxGDH7UjYQAPg), reusing shared `xplane` (`https://github.com/liu-cong/xplane`, commit `5be62400`) in Topology 1 mode (`--infer-mode=direct-sync --in-actor-replay=true --actor-backend=ateapi-http --kv-backend=session-control --admin-addr=:9090`) and preserving the advisory header (`X-LLM-Wait-Estimate-Ms`, `X-Tool-Wait-Estimate-Ms`) and session-state (`POST /v1/sessions/{id}/state`) contracts.
@@ -95,7 +95,7 @@ cross-plane-always-on-poc/
 |   |-- cpo_retry_hook.py           # httpx / aiohttp X-Agent-Call-Id transport and suspend retry
 |   |-- mock_actor.py               # Local single-actor harness (:8087 API, :8088 ready)
 |   `-- test_cpo_retry_hook.py      # Pytest suite for retry, validation, and replay behavior
-|-- session-router/                 # Headless OpenAI-compatible Session Router (for Open WebUI)
+|-- session-router/                 # Headless OpenAI-compatible Session Router (for LibreChat)
 |   |-- server.py                   # GET /v1/models, POST /v1/chat/completions, IdleSuspender, /api/cpo/* (:8090)
 |   |-- test_session_router.py      # Pytest suite for OpenAI endpoints, tool progress, IdleSuspender, xplane proxy
 |   |-- Dockerfile                  # Container image for GKE deployment
@@ -111,12 +111,12 @@ cross-plane-always-on-poc/
 |   |-- gke/                        # Parameterized Kubernetes manifests + idempotent deploy script
 |   |   |-- 01-router-predictor.yaml
 |   |   |-- 02-cpo.yaml
-|   |   |-- 03-open-webui-and-session-router.yaml
+|   |   |-- 03-librechat-and-session-router.yaml
 |   |   `-- deploy.sh
 |   `-- observability/
 |       `-- grafana-cross-plane-dashboard.json  # Prometheus + Grafana dashboard for vLLM, EPP, Substrate, xplane
 |-- scripts/
-|   `-- run_local_demo.sh           # One-command local 4-service stack (+ optional --with-webui)
+|   `-- run_local_demo.sh           # One-command local 4-service stack (+ optional --with-librechat)
 `-- docs/
     |-- images/                     # Publication-grade architecture and sequence PNG diagrams
     |-- user_guide.md               # Detailed operational walkthrough, API ref, and troubleshooting
@@ -143,8 +143,8 @@ Start all four services (`router-predictor-proxy`, shared `xplane` in Topology 1
 
 Once the readiness banner prints:
 
-1. **Connect Open WebUI (optional):** Pass `--with-webui` (or `START_OPEN_WEBUI=1`) if Docker is available to launch Open WebUI on **`http://localhost:3000`** pointed at `http://127.0.0.1:8090/v1`, or run the printed `docker run` command with `OPENAI_API_BASE_URLS=http://127.0.0.1:8090/v1` and `ENABLE_FORWARD_USER_INFO_HEADERS=True`.
-2. **Or call the OpenAI API directly:** Query `GET http://127.0.0.1:8090/v1/models` and send streaming `POST http://127.0.0.1:8090/v1/chat/completions` turns with `X-OpenWebUI-Chat-Id: demo-session-1`.
+1. **Connect LibreChat (MIT, optional):** Pass `--with-librechat` (or `START_LIBRECHAT=1`) if Docker is available to launch MongoDB + LibreChat on **`http://localhost:3080`** configured via `librechat.yaml` (`endpoints.custom` pointed at `http://127.0.0.1:8090/v1` with `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`).
+2. **Or call the OpenAI API directly:** Query `GET http://127.0.0.1:8090/v1/models` and send streaming `POST http://127.0.0.1:8090/v1/chat/completions` turns with `X-Session-Id: demo-session-1`.
 3. **Inspect live cross-plane telemetry:** Toggle Plane A/B live via `POST http://127.0.0.1:9090/v1alpha/config` (or `/api/cpo/config`), read counters from `/v1alpha/metrics`, stream SSE decisions from `/v1alpha/events`, and import [`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json) into Grafana.
 
 ## Running Tests and Benchmarks
@@ -177,18 +177,18 @@ Validate rendered manifests before touching any cluster:
 ./deploy/gke/deploy.sh --dry-run
 ```
 
-Deploy to a cluster with Agent Substrate and `llm-d` installed (`01-router-predictor.yaml`, `02-cpo.yaml`, and `03-open-webui-and-session-router.yaml`):
+Deploy to a cluster with Agent Substrate and `llm-d` installed (`01-router-predictor.yaml`, `02-cpo.yaml`, and `03-librechat-and-session-router.yaml`):
 
 ```bash
 ./deploy/gke/deploy.sh
-kubectl -n llm-d-agent-substrate port-forward svc/open-webui 3000:8080
+kubectl -n llm-d-agent-substrate port-forward svc/librechat 3080:3080
 ```
 
 > **Status:** The live cross-plane stack (`xplane`, `router-predictor-proxy`, `xplane-bench-pool`, `agent-substrate-epp`, and `2x gpu-vllm-decode`) has been deployed and validated end-to-end on GKE (`llmd-substrate-poc`, `europe-west4-a`, atespace `xplane-bench`), producing the 12-cell capacity sweep in [`bench/results/live_gke_capacity_results.json`](bench/results/live_gke_capacity_results.json). See [User Guide section 7](docs/user_guide.md#7-deploying-to-gke) for cluster prerequisites and rollout flags.
 
 ## Documentation
 
-- [Blog Post 1: Cloud-Hosted Always-On Coding Agent](docs/blog_post_1_always_on_agent.md): end-to-end architecture with Open WebUI, headless `session-router`, Agent Substrate, `llm-d`, and automatic `IdleSuspender`.
+- [Blog Post 1: Cloud-Hosted Always-On Coding Agent](docs/blog_post_1_always_on_agent.md): end-to-end architecture with LibreChat (MIT), headless `session-router`, Agent Substrate, `llm-d`, automatic `IdleSuspender`, and a live E2E multi-turn screenshot.
 - [Blog Post 2: Cross-Plane Optimization on Fixed Hardware](docs/blog_post_2_cross_plane.md): `xplane` dual-plane coordination, live GKE 12-cell capacity benchmark results, complementary offline HBM sweeps, and single-actor mid-LLM suspension appendix.
 - [User Guide](docs/user_guide.md): step-by-step UI walkthrough, API and header reference, benchmark reproduction, harness integration, GKE deployment, and troubleshooting.
 - [Technical Report](docs/tech_report.md): live GKE fixed-capacity benchmark, production discoveries, architecture, complementary offline TraceLab sensitivity sweeps, and follow-ups.
@@ -215,6 +215,6 @@ Each metric and contract claim above maps to a primary source.
 | `tunnel.Deactivate()` before checkpoint | [`cmd/ateworker-gvisor/main.go` line 850](https://github.com/agent-substrate/substrate/blob/v1.0.0/cmd/ateworker-gvisor/main.go#L850) in Agent Substrate `v1.0.0` |
 | Headless Session Router OpenAI & `/api/cpo/*` routes | [`session-router/server.py`](session-router/server.py) |
 | Grafana cross-plane dashboard | [`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json) |
-| Open WebUI + Session Router GKE manifest | [`deploy/gke/03-open-webui-and-session-router.yaml`](deploy/gke/03-open-webui-and-session-router.yaml) |
+| LibreChat (MIT) + MongoDB + Session Router GKE manifest | [`deploy/gke/03-librechat-and-session-router.yaml`](deploy/gke/03-librechat-and-session-router.yaml) |
 
 Calibration note: the `64 ms` / `293 ms` offline lifecycle timings come from earlier POC runs and have no raw log in this repository. Both [`router-plugin/tracelab.go`](router-plugin/tracelab.go) and [`bench/run_tracelab_ablation.py`](bench/run_tracelab_ablation.py) align on the same modeled prefill rate (`12,000 tok/s`).

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # One-command local demo for Cross-Plane Always-On Agents (Plane A + Plane B)
 # powered by the shared `xplane` CPO in Topology 1 mode + headless `session-router`
-# for Open WebUI.
+# for LibreChat (MIT).
 #
 # Starts all 4 core components locally with clean trap cleanup:
 #   1. router-predictor-proxy (:8086) - TraceLab LLM & Tool latency predictor + demo LLM & SessionControl backend
 #   2. mock_actor.py          (:8087 / :8088 ready) - Single-actor harness with cpo_retry_hook.py + ateapi-http
 #   3. xplane                 (:8085 data / :9090 admin) - Shared Cross-Plane Orchestrator (Topology 1)
-#   4. session-router/server.py (:8090) - Headless OpenAI-compatible router for Open WebUI + CPO Admin proxy
+#   4. session-router/server.py (:8090) - Headless OpenAI-compatible router for LibreChat + CPO Admin proxy
 #
-# Pass `--with-webui` (or `START_OPEN_WEBUI=1`) to also launch Open WebUI on :3000 via Docker.
+# Pass `--with-librechat` (or `START_LIBRECHAT=1`) to also launch MongoDB + LibreChat on :3080 via Docker.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,9 +20,11 @@ CPO_ADMIN_PORT="${CPO_ADMIN_PORT:-9090}"
 ACTOR_PORT="${ACTOR_PORT:-8087}"
 ACTOR_READY_PORT="${ACTOR_READY_PORT:-8088}"
 SESSION_ROUTER_PORT="${SESSION_ROUTER_PORT:-${GATEWAY_PORT:-8090}}"
-OPEN_WEBUI_PORT="${OPEN_WEBUI_PORT:-3000}"
-OPEN_WEBUI_IMAGE="${OPEN_WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:main}"
-START_OPEN_WEBUI="${START_OPEN_WEBUI:-0}"
+LIBRECHAT_PORT="${LIBRECHAT_PORT:-3080}"
+LIBRECHAT_IMAGE="${LIBRECHAT_IMAGE:-ghcr.io/danny-avila/librechat:latest}"
+MONGODB_IMAGE="${MONGODB_IMAGE:-mongo:7}"
+MONGODB_PORT="${MONGODB_PORT:-27017}"
+START_LIBRECHAT="${START_LIBRECHAT:-0}"
 ATESPACE="${ATESPACE:-local-demo}"
 ACTOR_TEMPLATE="${ACTOR_TEMPLATE:-mock-actor-cpo}"
 PREWARM_MODE="${PREWARM_MODE:-open-loop-timer}"
@@ -35,11 +37,11 @@ UV_BIN="${UV_BIN:-$HOME/.local/bin/uv}"
 
 for arg in "$@"; do
   case "${arg}" in
-    --with-webui)
-      START_OPEN_WEBUI="1"
+    --with-librechat)
+      START_LIBRECHAT="1"
       ;;
     *)
-      echo "ERROR: unknown argument '${arg}' (supported: --with-webui)" >&2
+      echo "ERROR: unknown argument '${arg}' (supported: --with-librechat)" >&2
       exit 1
       ;;
   esac
@@ -64,8 +66,8 @@ if [[ ! -f "${DATASET_PATH}" ]]; then
   exit 1
 fi
 
-if [[ "${START_OPEN_WEBUI}" == "1" ]] && ! command -v docker >/dev/null 2>&1; then
-  echo "ERROR: --with-webui / START_OPEN_WEBUI=1 requires docker in PATH" >&2
+if [[ "${START_LIBRECHAT}" == "1" ]] && ! command -v docker >/dev/null 2>&1; then
+  echo "ERROR: --with-librechat / START_LIBRECHAT=1 requires docker in PATH" >&2
   exit 1
 fi
 
@@ -87,15 +89,19 @@ fi
 
 DEMO_TMP_DIR="$(mktemp -d -t cross-plane-demo-XXXXXX)"
 PIDS=()
-WEBUI_CONTAINER=""
+MONGO_CONTAINER=""
+LIBRECHAT_CONTAINER=""
 
 cleanup() {
   local exit_code=$?
   trap - EXIT INT TERM
   echo ""
   echo "==> Shutting down local Cross-Plane demo..."
-  if [[ -n "${WEBUI_CONTAINER}" ]]; then
-    docker rm -f "${WEBUI_CONTAINER}" >/dev/null 2>&1 || true
+  if [[ -n "${LIBRECHAT_CONTAINER}" ]]; then
+    docker rm -f "${LIBRECHAT_CONTAINER}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${MONGO_CONTAINER}" ]]; then
+    docker rm -f "${MONGO_CONTAINER}" >/dev/null 2>&1 || true
   fi
   for pid in "${PIDS[@]:-}"; do
     if [[ -n "${pid}" ]]; then
@@ -191,19 +197,50 @@ CPO_ADMIN_URL="http://127.0.0.1:${CPO_ADMIN_PORT}" \
 PIDS+=("$!")
 wait_for_http "session-router" "http://127.0.0.1:${SESSION_ROUTER_PORT}/healthz" "${DEMO_TMP_DIR}/session_router.log"
 
-OPEN_WEBUI_CMD="docker run --rm --network=host -e PORT=${OPEN_WEBUI_PORT} -e OPENAI_API_BASE_URLS=http://127.0.0.1:${SESSION_ROUTER_PORT}/v1 -e OPENAI_API_KEY=local-demo-key -e ENABLE_FORWARD_USER_INFO_HEADERS=True -e WEBUI_AUTH=False ${OPEN_WEBUI_IMAGE}"
+LIBRECHAT_CONFIG_PATH="${DEMO_TMP_DIR}/librechat.yaml"
+cat > "${LIBRECHAT_CONFIG_PATH}" <<EOF
+version: 1.2.1
+cache: true
+endpoints:
+  custom:
+    - name: "Always-On Agent"
+      apiKey: "local-demo-key"
+      baseURL: "http://127.0.0.1:${SESSION_ROUTER_PORT}/v1"
+      models:
+        default: ["${ACTOR_TEMPLATE}"]
+        fetch: true
+      titleConvo: false
+      summarize: false
+      headers:
+        X-Session-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+      modelDisplayLabel: "Always-On Agent"
+EOF
 
-if [[ "${START_OPEN_WEBUI}" == "1" ]]; then
-  WEBUI_CONTAINER="cross-plane-open-webui-$$"
-  echo "==> Starting Open WebUI on :${OPEN_WEBUI_PORT} (container=${WEBUI_CONTAINER})..."
-  docker run -d --name "${WEBUI_CONTAINER}" --network=host \
-    -e PORT="${OPEN_WEBUI_PORT}" \
-    -e OPENAI_API_BASE_URLS="http://127.0.0.1:${SESSION_ROUTER_PORT}/v1" \
-    -e OPENAI_API_KEY="local-demo-key" \
-    -e ENABLE_FORWARD_USER_INFO_HEADERS="True" \
-    -e WEBUI_AUTH="False" \
-    "${OPEN_WEBUI_IMAGE}" >"${DEMO_TMP_DIR}/open_webui.log" 2>&1
-  wait_for_http "open-webui" "http://127.0.0.1:${OPEN_WEBUI_PORT}/health" "${DEMO_TMP_DIR}/open_webui.log" 160
+if [[ "${START_LIBRECHAT}" == "1" ]]; then
+  MONGO_CONTAINER="cross-plane-mongo-$$"
+  LIBRECHAT_CONTAINER="cross-plane-librechat-$$"
+  echo "==> Starting MongoDB on :${MONGODB_PORT} (container=${MONGO_CONTAINER})..."
+  docker run -d --name "${MONGO_CONTAINER}" --network=host \
+    "${MONGODB_IMAGE}" mongod --port "${MONGODB_PORT}" >"${DEMO_TMP_DIR}/mongodb.log" 2>&1
+  echo "==> Starting LibreChat on :${LIBRECHAT_PORT} (container=${LIBRECHAT_CONTAINER})..."
+  docker run -d --name "${LIBRECHAT_CONTAINER}" --network=host \
+    -v "${LIBRECHAT_CONFIG_PATH}:/app/librechat.yaml:ro" \
+    -e HOST="0.0.0.0" \
+    -e PORT="${LIBRECHAT_PORT}" \
+    -e MONGO_URI="mongodb://127.0.0.1:${MONGODB_PORT}/LibreChat" \
+    -e DOMAIN_CLIENT="http://localhost:${LIBRECHAT_PORT}" \
+    -e DOMAIN_SERVER="http://localhost:${LIBRECHAT_PORT}" \
+    -e CONFIG_PATH="/app/librechat.yaml" \
+    -e ALLOW_EMAIL_LOGIN="true" \
+    -e ALLOW_REGISTRATION="true" \
+    -e ALLOW_UNVERIFIED_EMAIL_LOGIN="true" \
+    -e SEARCH="false" \
+    -e CREDS_KEY="$(openssl rand -hex 32)" \
+    -e CREDS_IV="$(openssl rand -hex 16)" \
+    -e JWT_SECRET="$(openssl rand -hex 32)" \
+    -e JWT_REFRESH_SECRET="$(openssl rand -hex 32)" \
+    "${LIBRECHAT_IMAGE}" >"${DEMO_TMP_DIR}/librechat.log" 2>&1
+  wait_for_http "librechat" "http://127.0.0.1:${LIBRECHAT_PORT}/health" "${DEMO_TMP_DIR}/librechat.log" 160
 fi
 
 echo ""
@@ -213,11 +250,13 @@ echo "  Session Router API  : http://127.0.0.1:${SESSION_ROUTER_PORT}/v1"
 echo "  xplane Data Plane   : http://127.0.0.1:${CPO_PORT}/v1/chat/completions"
 echo "  xplane Admin API    : http://127.0.0.1:${CPO_ADMIN_PORT}/v1alpha/metrics"
 echo "  Router Predictor    : http://127.0.0.1:${ROUTER_PORT}/v1/predictor/stats"
-if [[ "${START_OPEN_WEBUI}" == "1" ]]; then
-  echo "  Open WebUI          : http://localhost:${OPEN_WEBUI_PORT}"
+if [[ "${START_LIBRECHAT}" == "1" ]]; then
+  echo "  LibreChat (MIT)     : http://localhost:${LIBRECHAT_PORT}"
 else
-  echo "  Connect Open WebUI  :"
-  echo "    ${OPEN_WEBUI_CMD}"
+  echo "  Connect LibreChat   : re-run with --with-librechat (or point librechat.yaml"
+  echo "                        endpoints.custom baseURL to http://127.0.0.1:${SESSION_ROUTER_PORT}/v1"
+  echo "                        with header X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}})"
+  echo "  Generated config    : ${LIBRECHAT_CONFIG_PATH}"
 fi
 echo "  Grafana Dashboard   : ${REPO_ROOT}/deploy/observability/grafana-cross-plane-dashboard.json"
 echo "  Logs directory      : ${DEMO_TMP_DIR}"

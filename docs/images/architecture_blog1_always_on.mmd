@@ -1,7 +1,7 @@
 flowchart TB
   subgraph UI["UI & Session Routing"]
     direction LR
-    User(["User Browser"]) -->|Chat UI| WebUI["Open WebUI"]
+    User(["User Browser"]) -->|Chat UI| WebUI["LibreChat"]
     WebUI -->|OpenAI SSE| Router["Session Router"]
   end
 

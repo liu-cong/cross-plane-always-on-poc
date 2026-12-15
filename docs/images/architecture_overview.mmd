@@ -1,0 +1,57 @@
+flowchart TB
+  subgraph UI["UI & Session Routing"]
+    direction LR
+    User(["User"]) -->|Chat UI| WebUI["LibreChat"]
+    WebUI -->|OpenAI SSE| Router["Session Router"]
+  end
+
+  subgraph Leg["Legend"]
+    direction LR
+    LegExisting["Existing (Off-the-Shelf)"] ~~~ LegReusable["New (Reusable)"] ~~~ LegAdapter["New (Topology Adapter /<br/>Shim)"]
+  end
+
+  subgraph Exec["Cross-Plane Always-On Execution"]
+    direction LR
+    subgraph PlaneA["Plane A: Actor Sandbox"]
+      direction TB
+      Substrate["Agent Substrate"]
+      Harness["Agent Harness"]
+      Retry["Retry Hook"]
+      Substrate -.->|Checkpoint| Harness
+      Harness -->|HTTP Hook| Retry
+    end
+
+    Xplane["xplane"]
+
+    subgraph PlaneB["Plane B: Inference & KV"]
+      direction TB
+      LLMD["llm-d-router"] -->|KV Tiering| VLLM["vLLM"]
+    end
+
+    Xplane -->|Suspend / Resume| Substrate
+    Retry -->|Call-ID Replay| Xplane
+    LLMD -->|Latency Hints| Xplane
+    Xplane -->|Offload / Prewarm| LLMD
+  end
+
+  subgraph Obs["Observability"]
+    direction LR
+    Prom["Prometheus & Grafana"]
+  end
+
+  Router -->|mTLS| Harness
+  Substrate -.-> Prom
+  Xplane -.->|Metrics| Prom
+  VLLM -.-> Prom
+
+  classDef userNode fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#0f172a
+  classDef existing fill:#e8f0fe,stroke:#1d4ed8,stroke-width:2px,color:#0f172a
+  classDef reusable fill:#d1fae5,stroke:#047857,stroke-width:2.5px,color:#064e3b
+  classDef adapter fill:#fef3c7,stroke:#d97706,stroke-width:2px,stroke-dasharray:6 3,color:#78350f
+  classDef clusterBox fill:#f6f7fb,stroke:#94a3b8,stroke-width:1px,color:#334155
+
+  class User userNode
+  class WebUI,Substrate,Harness,LLMD,VLLM,Prom,LegExisting existing
+  class Xplane,LegReusable reusable
+  class Router,Retry,LegAdapter adapter
+  class UI,Leg,Exec,PlaneA,PlaneB,Obs clusterBox

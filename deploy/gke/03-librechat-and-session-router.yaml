@@ -1,15 +1,20 @@
-# Cross-Plane Always-On Agent POC: Open WebUI + Headless Session Router
+# Cross-Plane Always-On Agent POC: LibreChat (MIT) + MongoDB + Headless Session Router
 #
-# Replaces the custom gateway UI with:
+# Replaces a bespoke frontend/gateway with off-the-shelf components:
 #   1. `session-router` (:8090): Headless OpenAI-compatible router mapping
-#      Open WebUI chats (`X-OpenWebUI-Chat-Id`) + model selection (ActorTemplate)
+#      LibreChat conversations (`X-Session-Id`) + model selection (ActorTemplate)
 #      to Agent Substrate actors over SPIFFE mTLS, plus thin xplane CPO passthrough.
-#   2. `open-webui` (:8080): Stock Open WebUI (`ghcr.io/open-webui/open-webui:main`)
-#      owning zero-wake chat history and connecting to `http://session-router:8090/v1`
-#      with `ENABLE_FORWARD_USER_INFO_HEADERS=True`.
+#   2. `mongodb` (:27017): Persistent conversation store backing LibreChat's
+#      zero-wake chat history.
+#   3. `librechat` (:3080): MIT-licensed LibreChat (`ghcr.io/danny-avila/librechat:latest`)
+#      configured via `librechat.yaml` (`endpoints.custom`) to connect to
+#      `http://session-router:8090/v1` with `fetch: true` and
+#      `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`.
+#      (For production SSO/OIDC and HA, deploy via LibreChat's official Helm chart.)
 #
 # Expects in the target namespace (`llm-d-agent-substrate` by default):
 #   - Secret `hermes-api-key` (`HERMES_API_KEY`)
+#   - Secret `librechat-secrets` (`CREDS_KEY`, `CREDS_IV`, `JWT_SECRET`, `JWT_REFRESH_SECRET`)
 #   - ConfigMap `interactive-egress-policy` (`egress-policy.yaml`)
 #   - Namespace label `ate.dev/api-access=true`
 #   - Agent Substrate access policy granting `editor` on `${INTERACTIVE_ATESPACE}`
@@ -183,10 +188,11 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: open-webui-data
+  name: mongodb-data
   labels:
-    app: open-webui
+    app: mongodb
     app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
 spec:
   accessModes:
     - ReadWriteOnce
@@ -197,9 +203,9 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: open-webui
+  name: mongodb
   labels:
-    app: open-webui
+    app: mongodb
     app.kubernetes.io/part-of: cross-plane-always-on-poc
     llm-d.ai/guide: ${GUIDE_NAME}
 spec:
@@ -208,76 +214,205 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app: open-webui
+      app: mongodb
   template:
     metadata:
       labels:
-        app: open-webui
+        app: mongodb
         app.kubernetes.io/part-of: cross-plane-always-on-poc
         llm-d.ai/guide: ${GUIDE_NAME}
     spec:
       terminationGracePeriodSeconds: 15
       containers:
-        - name: open-webui
-          image: ${OPEN_WEBUI_IMAGE}
+        - name: mongodb
+          image: ${MONGODB_IMAGE}
           ports:
-            - name: http
-              containerPort: 8080
+            - name: mongo
+              containerPort: 27017
               protocol: TCP
-          env:
-            - name: OPENAI_API_BASE_URLS
-              value: "http://session-router:8090/v1"
-            - name: OPENAI_API_KEY
-              value: "session-router-internal"
-            - name: ENABLE_FORWARD_USER_INFO_HEADERS
-              value: "True"
-            - name: ENABLE_OLLAMA_API
-              value: "False"
-            - name: WEBUI_AUTH
-              value: "False"
-            - name: DATA_DIR
-              value: "/app/backend/data"
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: http
-            initialDelaySeconds: 10
-            periodSeconds: 10
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: http
-            initialDelaySeconds: 20
-            periodSeconds: 20
           resources:
             requests:
-              cpu: 250m
+              cpu: 200m
               memory: 512Mi
             limits:
               cpu: "1"
-              memory: 2Gi
+              memory: 1Gi
           volumeMounts:
-            - name: open-webui-data
-              mountPath: /app/backend/data
+            - name: mongo-data
+              mountPath: /data/db
       volumes:
-        - name: open-webui-data
+        - name: mongo-data
           persistentVolumeClaim:
-            claimName: open-webui-data
+            claimName: mongodb-data
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: open-webui
+  name: mongodb
   labels:
-    app: open-webui
+    app: mongodb
     app.kubernetes.io/part-of: cross-plane-always-on-poc
     llm-d.ai/guide: ${GUIDE_NAME}
 spec:
   type: ClusterIP
   selector:
-    app: open-webui
+    app: mongodb
+  ports:
+    - name: mongo
+      port: 27017
+      targetPort: mongo
+      protocol: TCP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: librechat-config
+  labels:
+    app: librechat
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+data:
+  librechat.yaml: |
+    version: 1.2.1
+    cache: true
+    endpoints:
+      custom:
+        - name: "Always-On Agent"
+          apiKey: "session-router-internal"
+          baseURL: "http://session-router:8090/v1"
+          models:
+            default: ["${ACTOR_TEMPLATE}"]
+            fetch: true
+          titleConvo: false
+          summarize: false
+          headers:
+            X-Session-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+          modelDisplayLabel: "Always-On Agent"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: librechat
+  labels:
+    app: librechat
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: librechat
+  template:
+    metadata:
+      labels:
+        app: librechat
+        app.kubernetes.io/part-of: cross-plane-always-on-poc
+        llm-d.ai/guide: ${GUIDE_NAME}
+    spec:
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: librechat
+          image: ${LIBRECHAT_IMAGE}
+          ports:
+            - name: http
+              containerPort: 3080
+              protocol: TCP
+          env:
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: "3080"
+            - name: MONGO_URI
+              value: "mongodb://mongodb:27017/LibreChat"
+            - name: DOMAIN_CLIENT
+              value: "http://localhost:3080"
+            - name: DOMAIN_SERVER
+              value: "http://localhost:3080"
+            - name: CONFIG_PATH
+              value: "/app/librechat.yaml"
+            - name: NO_INDEX
+              value: "true"
+            - name: SEARCH
+              value: "false"
+            - name: ALLOW_EMAIL_LOGIN
+              value: "true"
+            - name: ALLOW_REGISTRATION
+              value: "true"
+            - name: ALLOW_SOCIAL_LOGIN
+              value: "false"
+            - name: ALLOW_SOCIAL_REGISTRATION
+              value: "false"
+            - name: ALLOW_PASSWORD_RESET
+              value: "false"
+            - name: ALLOW_UNVERIFIED_EMAIL_LOGIN
+              value: "true"
+            - name: TRUST_PROXY
+              value: "1"
+            - name: CREDS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: librechat-secrets
+                  key: CREDS_KEY
+            - name: CREDS_IV
+              valueFrom:
+                secretKeyRef:
+                  name: librechat-secrets
+                  key: CREDS_IV
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: librechat-secrets
+                  key: JWT_SECRET
+            - name: JWT_REFRESH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: librechat-secrets
+                  key: JWT_REFRESH_SECRET
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: librechat-config
+              mountPath: /app/librechat.yaml
+              subPath: librechat.yaml
+              readOnly: true
+      volumes:
+        - name: librechat-config
+          configMap:
+            name: librechat-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: librechat
+  labels:
+    app: librechat
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+    llm-d.ai/guide: ${GUIDE_NAME}
+spec:
+  type: ClusterIP
+  selector:
+    app: librechat
   ports:
     - name: http
-      port: 8080
+      port: 3080
       targetPort: http
       protocol: TCP

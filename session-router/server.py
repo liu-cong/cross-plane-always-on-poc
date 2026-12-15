@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless OpenAI-compatible Session Router for Open WebUI + Agent Substrate + xplane."""
+"""Headless OpenAI-compatible Session Router for LibreChat + Agent Substrate + xplane."""
 
 from __future__ import annotations
 

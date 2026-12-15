@@ -1,6 +1,6 @@
 # Cross-Plane Always-On Agents User Guide
 
-This guide covers running the local four-service demo with Open WebUI and the Headless Session Router, monitoring live cross-plane telemetry in Grafana and via `xplane`'s admin API, reproducing all benchmarks and tests, integrating the retry hook into an agent harness, deploying to GKE, and diagnosing common issues. Section 9 lists the source file behind every command, endpoint, and number.
+This guide covers running the local four-service demo with **LibreChat (MIT)** and the Headless Session Router, monitoring live cross-plane telemetry in Grafana and via `xplane`'s admin API, reproducing all benchmarks and tests, integrating the retry hook into an agent harness, deploying to GKE, and diagnosing common issues. Section 9 lists the source file behind every command, endpoint, and number.
 
 ---
 
@@ -39,20 +39,20 @@ The script compiles `router-predictor-proxy` into a temporary directory (and bui
 | `xplane` (Topology 1) | `8085` data / `9090` admin | `http://127.0.0.1:9090/readyz` | Shared `xplane` orchestrator (`--infer-mode=direct-sync --in-actor-replay=true --actor-backend=ateapi-http --kv-backend=session-control --admin-addr=:9090`) |
 | `mock_actor.py` | `8087` (`8088` ready) | `http://127.0.0.1:8088/ready` | Single-actor sandbox harness wrapped with `cpo_retry_hook.py` + `ateapi-http` |
 | `session-router/server.py` | `8090` | `http://127.0.0.1:8090/healthz` | Headless OpenAI-compatible Session Router (`GET /v1/models`, `POST /v1/chat/completions`, `IdleSuspender`, `/api/cpo/*` passthrough) |
-| Open WebUI (optional `--with-webui` / `START_OPEN_WEBUI=1`) | `3000` | `http://127.0.0.1:3000` | Upstream `ghcr.io/open-webui/open-webui:main` chat UI (zero-wake history + model dropdown = Harness Runtime picker) |
+| LibreChat (MIT, optional `--with-librechat` / `START_LIBRECHAT=1`) | `3080` (`27017` MongoDB) | `http://127.0.0.1:3080/health` | Upstream `ghcr.io/danny-avila/librechat:latest` + `mongo:7` chat UI (zero-wake MongoDB history + model dropdown = Harness Runtime picker via `librechat.yaml`) |
 
 The local demo is fully mocked below `xplane`. The LLM, the SessionControl KV API, and the `ateapi-http` suspend and resume endpoints are local stand-ins, so no GPU, vLLM, or gVisor sandbox is involved.
 
 ### Useful Environment Overrides
 
-Override ports, thresholds, Open WebUI auto-launch, or tool simulation speed inline when launching the demo:
+Override ports, thresholds, LibreChat auto-launch, or tool simulation speed inline when launching the demo:
 
 ```bash
 SUSPEND_THRESHOLD_MS=500 \
 KV_OFFLOAD_THRESHOLD_MS=500 \
 MOCK_TOOL_LATENCY_SCALE=0.5 \
 SESSION_ROUTER_PORT=8091 \
-START_OPEN_WEBUI=1 \
+START_LIBRECHAT=1 \
   ./scripts/run_local_demo.sh
 ```
 
@@ -60,37 +60,46 @@ Note that `scripts/run_local_demo.sh` defaults `SUSPEND_THRESHOLD_MS` to `1000` 
 
 ---
 
-## 3. Walkthrough: Open WebUI, Headless Session Router, and Grafana
+## 3. Walkthrough: LibreChat (MIT), Headless Session Router, and Grafana
 
-Instead of maintaining a custom frontend or chat-transcript database, the POC pairs **Open WebUI** (`ghcr.io/open-webui/open-webui:main`) with the lean **Headless Session Router** ([`session-router/server.py`](../session-router/server.py)) and **Prometheus + Grafana** ([`deploy/observability/grafana-cross-plane-dashboard.json`](../deploy/observability/grafana-cross-plane-dashboard.json)).
+Instead of maintaining a custom frontend or chat-transcript database, the POC pairs **LibreChat (MIT)** (`ghcr.io/danny-avila/librechat:latest`, with MongoDB for persistent transcripts, an official Helm chart, and OIDC/SSO support) with the lean **Headless Session Router** ([`session-router/server.py`](../session-router/server.py)) and **Prometheus + Grafana** ([`deploy/observability/grafana-cross-plane-dashboard.json`](../deploy/observability/grafana-cross-plane-dashboard.json)).
 
-### Step 1: Connect Open WebUI (or Any OpenAI Client)
+### Step 1: Connect LibreChat (or Any OpenAI Client)
 
-Launch with `--with-webui` (or `START_OPEN_WEBUI=1`) if Docker is available, or start Open WebUI manually pointed at `session-router`:
+Launch with `--with-librechat` (or `START_LIBRECHAT=1`) if Docker is available, or configure an existing LibreChat instance via `librechat.yaml` `endpoints.custom` pointed at `session-router`:
 
-```bash
-docker run --rm --network=host \
-  -e OPENAI_API_BASE_URLS=http://127.0.0.1:8090/v1 \
-  -e OPENAI_API_KEYS=local-demo \
-  -e ENABLE_FORWARD_USER_INFO_HEADERS=True \
-  -e WEBUI_AUTH=False \
-  ghcr.io/open-webui/open-webui:main
+```yaml
+version: 1.2.1
+cache: true
+endpoints:
+  custom:
+    - name: "Always-On Agent"
+      apiKey: "local-demo-key"
+      baseURL: "http://127.0.0.1:8090/v1"
+      models:
+        default: ["mock-actor-cpo"]
+        fetch: true
+      titleConvo: false
+      summarize: false
+      headers:
+        X-Session-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+      modelDisplayLabel: "Always-On Agent"
 ```
 
-Open **`http://localhost:3000`** in your browser:
+Open **`http://localhost:3080`** in your browser:
 
-- **Zero-wake chat history:** Open WebUI stores conversation transcripts natively, so browsing past sessions never wakes suspended Agent Substrate actors.
-- **Harness Runtime picker (`GET /v1/models`):** Open WebUI's standard model dropdown queries `GET /v1/models` on `session-router`, which lists `mock-actor-cpo` locally or discovered Agent Substrate `ActorTemplate` names on GKE (`kubectl ate get actor-templates`).
-- **Session-to-actor mapping (`X-OpenWebUI-Chat-Id`):** Because `ENABLE_FORWARD_USER_INFO_HEADERS=True` is set, Open WebUI sends `X-OpenWebUI-Chat-Id` on every turn, and `session-router` maps `(session_id, model)` to a deterministic Kubernetes-safe actor name (`agent-<sha256[:8]>`).
+- **Zero-wake chat history:** LibreChat stores conversation transcripts in MongoDB, so browsing past sessions never wakes suspended Agent Substrate actors.
+- **Harness Runtime picker (`GET /v1/models`):** With `fetch: true`, LibreChat's model dropdown queries `GET /v1/models` on `session-router`, which lists `mock-actor-cpo` locally or discovered Agent Substrate `ActorTemplate` names on GKE (`kubectl ate get actor-templates`).
+- **Session-to-actor mapping (`X-Session-Id`):** `librechat.yaml` forwards `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}` on every turn, and `session-router` maps `(session_id, model)` to a deterministic Kubernetes-safe actor name (`agent-<sha256[:8]>`).
 
 ### Step 2: Trigger a Full Cross-Plane Turn
 
-Send a prompt in Open WebUI (or directly via `curl` against `http://127.0.0.1:8090/v1/chat/completions`) that triggers a shell tool call (for example: `Run bash tests on the repository and summarize the output`):
+Send a prompt in LibreChat (or directly via `curl` against `http://127.0.0.1:8090/v1/chat/completions`) that triggers a shell tool call (for example: `Run bash tests on the repository and summarize the output`):
 
 ```bash
 curl -N -X POST http://127.0.0.1:8090/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -H 'X-OpenWebUI-Chat-Id: demo-session-1' \
+  -H 'X-Session-Id: demo-session-1' \
   -d '{
     "model": "mock-actor-cpo",
     "stream": true,
@@ -100,7 +109,7 @@ curl -N -X POST http://127.0.0.1:8090/v1/chat/completions \
 
 During the turn:
 
-- **Live tool progress in Markdown:** `session-router` translates `event: agent.tool.progress` and `event: hermes.tool.progress` SSE events into readable Markdown status lines inside OpenAI `delta.content` chunks so Open WebUI renders tool execution natively without custom frontend code.
+- **Live tool progress in Markdown:** `session-router` translates `event: agent.tool.progress` and `event: hermes.tool.progress` SSE events into readable Markdown status lines inside OpenAI `delta.content` chunks so LibreChat renders tool execution natively without custom frontend code.
 - **Plane A (mid-LLM suspend & `< 2 ms` replay):** `xplane` predicts `E[T_llm] >= suspend_threshold_ms`, detaches the upstream LLM call, calls `SuspendActor`, and answers `503 X-CPO-Suspended: true`. `mock_actor.py` retries the same `X-Agent-Call-Id` through `cpo_retry_hook.py` and receives the cached `200 OK` (`X-CPO-Replay-Hit: true`) in `< 2 ms`.
 - **Plane B (mid-tool KV offload & prewarm):** `router-predictor-proxy` inspects `tool_calls` (`Bash`), predicts `E[T_tool] > kv_offload_threshold_ms`, and `xplane` triggers KV offload to Host-DRAM followed by a scheduled HBM prefetch before the tool finishes.
 
@@ -258,8 +267,8 @@ Source: [`session-router/server.py`](../session-router/server.py).
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /v1/models` | Returns OpenAI-compatible model list (`mock-actor-cpo` in local demo mode or discovered Agent Substrate `ActorTemplate` names on GKE) powering Open WebUI's Harness Runtime picker |
-| `POST /v1/chat/completions` | Routes OpenAI streaming and non-streaming turns to the deterministic actor for `(X-OpenWebUI-Chat-Id, model)` via SPIFFE mTLS `atenet-router` (or `LOCAL_ACTOR_URL`), translating `agent.tool.progress` / `hermes.tool.progress` SSE events into Markdown `delta.content` chunks |
+| `GET /v1/models` | Returns OpenAI-compatible model list (`mock-actor-cpo` in local demo mode or discovered Agent Substrate `ActorTemplate` names on GKE) powering LibreChat's Harness Runtime picker |
+| `POST /v1/chat/completions` | Routes OpenAI streaming and non-streaming turns to the deterministic actor for `(X-Session-Id, model)` via SPIFFE mTLS `atenet-router` (or `LOCAL_ACTOR_URL`), translating `agent.tool.progress` / `hermes.tool.progress` SSE events into Markdown `delta.content` chunks |
 | `GET /api/cpo/config`, `POST /api/cpo/config` | Proxies `xplane` `GET` and `POST /v1alpha/config` |
 | `GET /api/cpo/metrics` | Proxies `xplane` `GET /v1alpha/metrics` |
 | `GET /api/cpo/events` | Proxies the `xplane` SSE stream `GET /v1alpha/events` |
@@ -269,7 +278,7 @@ Source: [`session-router/server.py`](../session-router/server.py).
 
 Sources: [`router-plugin/epp_plugin.go`](../router-plugin/epp_plugin.go), [`actor-shim/cpo_retry_hook.py`](../actor-shim/cpo_retry_hook.py), [`session-router/server.py`](../session-router/server.py), and `pkg/protocol/types.go` in `xplane`.
 
-- **Session routing (Open WebUI to Session Router):** `X-OpenWebUI-Chat-Id` (primary session ID when `ENABLE_FORWARD_USER_INFO_HEADERS=True`), `X-Session-Id`, `ate-target-actor` (`<atespace>/<actor_name>` on `atenet-router`).
+- **Session routing (LibreChat to Session Router):** `X-Session-Id` (forwarded by `librechat.yaml` via `{{LIBRECHAT_BODY_CONVERSATIONID}}`), `ate-target-actor` (`<atespace>/<actor_name>` on `atenet-router`).
 - **Request identity (actor to `xplane`):** `X-Agent-Call-Id` (`<session_id>:<turn_seq>:<call_seq>`), `X-Session-Id` (or `X-Agent-Session-Id`), `X-Actor-Name`.
 - **Plane A advisory & replay:** `X-LLM-Wait-Estimate-Ms`, `X-LLM-Queue-Depth`, `X-CPO-Suspend-Recommended`, `X-CPO-Suspended` (sent with `Retry-After` on the `503`), `X-CPO-Replay-Hit`.
 - **Plane B advisory:** `X-Tool-Wait-Estimate-Ms`, `X-Tool-Predicted-Name`, `X-KV-Offload-Recommended`, `X-KV-Prewarm-Delay-Ms`.
@@ -278,16 +287,16 @@ Sources: [`router-plugin/epp_plugin.go`](../router-plugin/epp_plugin.go), [`acto
 
 ## 7. Deploying to GKE
 
-The `deploy/gke/` directory deploys `router-predictor-proxy` ([`01-router-predictor.yaml`](../deploy/gke/01-router-predictor.yaml)), the shared `xplane` orchestrator ([`02-cpo.yaml`](../deploy/gke/02-cpo.yaml), Topology 1 mode), and **Open WebUI + Headless Session Router** ([`03-open-webui-and-session-router.yaml`](../deploy/gke/03-open-webui-and-session-router.yaml)) into a GKE cluster running Agent Substrate and `llm-d`. The `xplane` manifest follows the upstream Topology 1 example [`examples/in-actor-replay/xplane-topo1.yaml`](https://github.com/liu-cong/xplane/blob/5be6240099fd589b35eebc094f8f25cb49ec4879/examples/in-actor-replay/xplane-topo1.yaml). Import [`deploy/observability/grafana-cross-plane-dashboard.json`](../deploy/observability/grafana-cross-plane-dashboard.json) into your cluster's Grafana instance for unified telemetry.
+The `deploy/gke/` directory deploys `router-predictor-proxy` ([`01-router-predictor.yaml`](../deploy/gke/01-router-predictor.yaml)), the shared `xplane` orchestrator ([`02-cpo.yaml`](../deploy/gke/02-cpo.yaml), Topology 1 mode), and **LibreChat (MIT) + MongoDB + Headless Session Router** ([`03-librechat-and-session-router.yaml`](../deploy/gke/03-librechat-and-session-router.yaml)) into a GKE cluster running Agent Substrate and `llm-d`. The `xplane` manifest follows the upstream Topology 1 example [`examples/in-actor-replay/xplane-topo1.yaml`](https://github.com/liu-cong/xplane/blob/5be6240099fd589b35eebc094f8f25cb49ec4879/examples/in-actor-replay/xplane-topo1.yaml). Import [`deploy/observability/grafana-cross-plane-dashboard.json`](../deploy/observability/grafana-cross-plane-dashboard.json) into your cluster's Grafana instance for unified telemetry.
 
-> **Status (verified 2026-12-14):** `--dry-run` passes with zero unresolved template variables; `deploy.sh` gzips `replay_sessions.jsonl` into `replay_sessions.jsonl.gz` (< 700 KB), [`router-plugin/Dockerfile`](../router-plugin/Dockerfile) builds the distroless proxy image, and the script defaults align with `agent-substrate-epp` and `api.ate-system.svc:443` on `llmd-substrate-poc`. No live rollout has run yet; ensure prerequisites 1 to 7 below are in place before deploying.
+> **Status:** `--dry-run` passes with zero unresolved template variables; `deploy.sh` gzips `replay_sessions.jsonl` into `replay_sessions.jsonl.gz` (< 700 KB), [`router-plugin/Dockerfile`](../router-plugin/Dockerfile) builds the distroless proxy image, and the LibreChat + `session-router` + `hermes` gVisor + `llm-d` (`Qwen/Qwen3-32B`) path has been validated live end-to-end on GKE. Ensure prerequisites 1 to 7 below are in place before deploying.
 
 ### Cluster Prerequisites
 
 In the target namespace (`llm-d-agent-substrate` by default):
 
 1. Namespace label `ate.dev/api-access=true`.
-2. Secret `hermes-api-key` containing key `HERMES_API_KEY`.
+2. Secret `hermes-api-key` containing key `HERMES_API_KEY`, and Secret `librechat-secrets` containing keys `CREDS_KEY` (32-byte hex), `CREDS_IV` (16-byte hex), `JWT_SECRET` (32-byte hex), and `JWT_REFRESH_SECRET` (32-byte hex).
 3. ConfigMap `interactive-egress-policy` containing `egress-policy.yaml`.
 4. Agent Substrate access policy granting `editor` on `${INTERACTIVE_ATESPACE}` (`agent-hermes-interactive`) to ServiceAccounts `cpo` and `session-router`.
 5. `atenet-router` `--ingress-allowed-spiffe-ids` allowlist including `spiffe://cluster.local/ns/<namespace>/sa/session-router`.
@@ -295,7 +304,7 @@ In the target namespace (`llm-d-agent-substrate` by default):
    - `router-predictor-proxy` built from [`router-plugin/Dockerfile`](../router-plugin/Dockerfile) (multi-stage Go distroless, UID 10001, `DATASET_PATH=/etc/tracelab/replay_sessions.jsonl.gz`).
    - `session-router` built from [`session-router/Dockerfile`](../session-router/Dockerfile).
    - `xplane` at `${XPLANE_IMAGE}` (defaults to `${IMAGE_REPO}/xplane:v0.1.0`; override with `XPLANE_IMAGE` or `CPO_IMAGE` after building from `xplane` commit `5be62400`).
-   - Open WebUI pulls upstream `ghcr.io/open-webui/open-webui:main` directly (configured with `OPENAI_API_BASE_URLS=http://session-router:8090/v1`, `ENABLE_FORWARD_USER_INFO_HEADERS=True`, and `WEBUI_AUTH=False` for demo).
+   - LibreChat pulls upstream `ghcr.io/danny-avila/librechat:latest` directly alongside `mongo:7` (configured via the `librechat-config` ConfigMap with `baseURL: http://session-router:8090/v1`, `fetch: true`, and `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`). For production OIDC/SSO and HA, deploy via LibreChat's official Helm chart.
 7. ConfigMap `tracelab-replay-dataset` holding `replay_sessions.jsonl.gz`. `deploy.sh` automatically compresses `${TRACELAB_DATASET_FILE}` with `gzip -c -9` (~156 KiB, enforced `< 700,000` bytes so base64-encoded ConfigMap data stays well under the Kubernetes 1 MiB etcd limit) and `router-plugin/tracelab.go` loads `.jsonl.gz` transparently.
 
 ### Endpoint Defaults
@@ -339,13 +348,13 @@ kubectl config use-context "gke_<your-gcp-project>_europe-west4-a_llmd-substrate
 
 `deploy.sh` applies to whichever context `kubectl config current-context` reports, so set the context first.
 
-Port-forward Open WebUI to your workstation:
+Port-forward LibreChat to your workstation:
 
 ```bash
-kubectl -n llm-d-agent-substrate port-forward svc/open-webui 3000:8080
+kubectl -n llm-d-agent-substrate port-forward svc/librechat 3080:3080
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3080`.
 
 ---
 
@@ -356,8 +365,8 @@ Open `http://localhost:3000`.
 | `ERROR: uv not found` in `run_local_demo.sh` | `uv` is not in `~/.local/bin/uv` or `PATH` | Install `uv` or set `UV_BIN=/path/to/uv ./scripts/run_local_demo.sh` |
 | `ERROR: TraceLab dataset not found` | `replay_sessions.jsonl` is at a non-default path | Pass `DATASET_PATH=/path/to/replay_sessions.jsonl ./scripts/run_local_demo.sh` |
 | Service fails readiness check on startup | Port conflict on `8085`, `8086`, `8087`, `8088`, `8090`, or `9090` | Override `CPO_PORT`, `CPO_ADMIN_PORT`, `ROUTER_PORT`, `ACTOR_PORT`, `ACTOR_READY_PORT`, or `SESSION_ROUTER_PORT`. The script prints the failing service's log to stderr before it exits |
-| Open WebUI shows empty model dropdown | `session-router` is unreachable or `OPENAI_API_BASE_URLS` is missing `/v1` | Verify `curl http://127.0.0.1:8090/v1/models` returns `mock-actor-cpo` (or cluster `ActorTemplate`s) and confirm `OPENAI_API_BASE_URLS` ends with `/v1` |
-| Every Open WebUI turn creates a fresh actor | `ENABLE_FORWARD_USER_INFO_HEADERS=True` is not set on Open WebUI | Set `ENABLE_FORWARD_USER_INFO_HEADERS=True` so Open WebUI forwards `X-OpenWebUI-Chat-Id` on every request |
+| LibreChat shows empty model dropdown | `session-router` is unreachable or `baseURL` in `librechat.yaml` is missing `/v1` or `fetch: true` | Verify `curl http://127.0.0.1:8090/v1/models` returns `mock-actor-cpo` (or cluster `ActorTemplate`s) and confirm `librechat.yaml` sets `baseURL` ending in `/v1` and `models.fetch: true` |
+| Every LibreChat turn creates a fresh actor | `X-Session-Id` header mapping is missing in `librechat.yaml` | Add `headers: { X-Session-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}" }` under `endpoints.custom` in `librechat.yaml` |
 | `/api/cpo/*` returns `502` | `session-router` cannot reach `CPO_ADMIN_URL` | Check `curl http://127.0.0.1:9090/readyz` and verify `CPO_ADMIN_URL` matches `xplane`'s `--admin-addr` port |
 | `POST /v1/sessions/{id}/state` with `delete` returns `403` | Session deletion is restricted to the admin plane | Call `DELETE http://127.0.0.1:9090/v1alpha/sessions/{id}` |
 | `generate_charts.py: error: unrecognized arguments` | The input flag is `--input`, not `--results` | Pass `--input bench/results/ablation_results.json` |
@@ -382,6 +391,6 @@ Open `http://localhost:3000`.
 | Grafana cross-plane dashboard (vLLM, EPP, Substrate, `xplane`) | [`deploy/observability/grafana-cross-plane-dashboard.json`](../deploy/observability/grafana-cross-plane-dashboard.json) |
 | Ablation and predictor numbers | [`bench/results/ablation_results.json`](../bench/results/ablation_results.json), [`bench/results/predictor_accuracy.json`](../bench/results/predictor_accuracy.json) |
 | Microbenchmark reference numbers | [`bench/results/cpo_e2e_results.json`](../bench/results/cpo_e2e_results.json) |
-| GKE manifests (`01-router-predictor.yaml`, `02-cpo.yaml`, `03-open-webui-and-session-router.yaml`), prerequisites, and defaults | [`deploy/gke/`](../deploy/gke/) |
+| GKE manifests (`01-router-predictor.yaml`, `02-cpo.yaml`, `03-librechat-and-session-router.yaml`), prerequisites, and defaults | [`deploy/gke/`](../deploy/gke/) |
 | TraceLab `v0.0.2` dataset | <https://github.com/uw-syfi/TraceLab/releases/tag/v0.0.2>; replay corpus SHA-256 `47c35596add1b26f1b0fc500f77ac0ee4857e9382d9c7e91130f56d9d7432564` |
 | Methodology and limitations | [`docs/tech_report.md`](tech_report.md) |

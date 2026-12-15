@@ -1,6 +1,6 @@
 # Serving 2x-3x More Always-On Coding Agents on Fixed Hardware with Cross-Plane Optimization
 
-In [Part 1](blog_post_1_always_on_agent.md), we built a cloud-hosted always-on coding agent on **Agent Substrate** and **`llm-d`** using Open WebUI and a thin `691`-line `session-router`. Idle suspend reclaims sandbox compute between user turns whenever an engineer steps away from the keyboard.
+In [Part 1](blog_post_1_always_on_agent.md), we built a cloud-hosted always-on coding agent on **Agent Substrate** and **`llm-d`** using **LibreChat (MIT)** and a thin `691`-line `session-router`. Idle suspend reclaims sandbox compute between user turns whenever an engineer steps away from the keyboard.
 
 Running *active* multi-turn coding sessions blindly is still expensive on both sides of every turn. While the LLM thinks for 6 to 30 seconds, each `2 vCPU / 4 GiB` gVisor sandbox sits idle holding compute and blocking fixed worker slots. While the sandbox runs `go test` or a build script, 14 to 33 GiB of KV cache sits pinned in GPU HBM doing nothing [1][4].
 
@@ -25,7 +25,7 @@ Optimizing only one side leaves half the waste untouched. A cross-plane orchestr
 
 Because [Part 1](blog_post_1_always_on_agent.md) kept the interactive stack modular around off-the-shelf components, adding cross-plane optimization requires zero harness forks and zero UI rewrites.
 
-We keep the exact five off-the-shelf building blocks from Part 1: **Open WebUI**, **Agent Substrate**, unmodified **Agent Harnesses**, **`llm-d-router` and `vLLM`**, and **Prometheus and Grafana**. Around them, we insert one reusable cross-plane orchestrator (**`xplane`**) and keep two thin co-located topology adapters (**Session Router** from Part 1 and **Retry Hook** inside the sandbox). Replacing an earlier bespoke frontend and gateway with Open WebUI and Prometheus/Grafana cut UI and session-routing glue by **91.7%** (`8,304` down to `691` lines of Python in `session-router/server.py`) [7].
+We keep the exact five off-the-shelf building blocks from Part 1: **LibreChat (MIT)**, **Agent Substrate**, unmodified **Agent Harnesses**, **`llm-d-router` and `vLLM`**, and **Prometheus and Grafana**. Around them, we insert one reusable cross-plane orchestrator (**`xplane`**) and keep two thin co-located topology adapters (**Session Router** from Part 1 and **Retry Hook** inside the sandbox). Replacing an earlier bespoke frontend and gateway with LibreChat and Prometheus/Grafana cut UI and session-routing glue by **91.7%** (`8,304` down to `691` lines of Python in `session-router/server.py`) [7].
 
 ![Cross-Plane Always-On Agent Architecture](images/architecture_overview.png)
 
@@ -33,13 +33,13 @@ We keep the exact five off-the-shelf building blocks from Part 1: **Open WebUI**
 
 | Component | Status | Role | Why Built or Reused |
 | :--- | :--- | :--- | :--- |
-| **Open WebUI** | Existing (Off-the-Shelf) | Zero-wake chat UI, conversation DB, and `GET /v1/models` harness picker (`ENABLE_FORWARD_USER_INFO_HEADERS=True`) [7]. | Eliminates a custom frontend and transcript DB, cutting UI and gateway glue by `91.7%` (`8,304` to `691` LoC). |
+| **LibreChat (MIT)** | Existing (Off-the-Shelf) | Zero-wake chat UI, MongoDB conversation DB, official Helm chart, OIDC/SSO, and `GET /v1/models` harness picker (`librechat.yaml` `endpoints.custom` forwarding `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`) [7]. | Eliminates a custom frontend and transcript DB under a permissive MIT license, cutting UI and gateway glue by `91.7%` (`8,304` to `691` LoC). |
 | **Agent Substrate** | Existing (Off-the-Shelf) | `ate-api-server`, `atenet-router`, `atenet-egress`, and gVisor `SNAPSHOT_FIDELITY_MEMORY` `SuspendActor` and `ResumeActor` (`0 vCPU / 0 GiB`) [6]. | Upstream sandbox checkpoint, restore, and SPIFFE mTLS networking plane. |
 | **Agent Harness (Hermes Agent / OpenCode)** | Existing (Off-the-Shelf) | The off-the-shelf coding agent loop running unmodified inside Agent Substrate's `2 vCPU / 4 GiB` gVisor worker [9]. | Zero harness fork required. Standard OpenAI chat clients work unchanged. |
 | **`llm-d-router` + `vLLM`** (with POC TraceLab predictor in `router-plugin/`) | Existing (Off-the-Shelf) + POC Predictor | EPP `SessionControlAPI` (`/v1alpha/sessions/{id}/{archive,prefetch}`), `vLLM` `OffloadingConnector` for GPU HBM to Host-DRAM KV tiering [8], and a POC-only TraceLab latency predictor (`router-plugin/`) emitting `PreRequest` (`E[T_llm]`) and `ResponseComplete` (`E[T_tool]`) hints [7]. | Upstream inference serving and KV tiering. The TraceLab latency predictor is strictly for this POC experiment. Building a general production-grade predictor is follow-up work. |
 | **Prometheus & Grafana** | Existing (Off-the-Shelf) | Scrapes `/metrics` from `vLLM`, `llm-d` EPP, Agent Substrate, and `xplane` into `deploy/observability/grafana-cross-plane-dashboard.json` [7]. | Replaces bespoke dashboard charts with standard observability. |
 | **`xplane`** (`github.com/liu-cong/xplane`) | **New (Reusable)** | Bounded `X-Agent-Call-Id` replay store, detached upstream LLM calls, Plane A `SuspendActor` and `ResumeActor` control, and Plane B KV offload and prewarm coordination [2]. | Core reusable cross-plane orchestrator that coordinates both idle windows with zero duplicate LLM calls. |
-| **Session Router** (`session-router/`) | **New (Topology Adapter / Shim)** | `691` LoC OpenAI-compatible router from Part 1: `GET /v1/models`, `X-OpenWebUI-Chat-Id` to actor mapping (`agent-<sha256[:8]>`), SPIFFE mTLS, SSE tool-progress Markdown deltas, and `IdleSuspender` [7]. | Thin headless adapter bridging Open WebUI to Agent Substrate actors without owning a UI or chat DB. |
+| **Session Router** (`session-router/`) | **New (Topology Adapter / Shim)** | `691` LoC OpenAI-compatible router from Part 1: `GET /v1/models`, `X-Session-Id` to actor mapping (`agent-<sha256[:8]>`), SPIFFE mTLS, SSE tool-progress Markdown deltas, and `IdleSuspender` [7]. | Thin headless adapter bridging LibreChat to Agent Substrate actors without owning a UI or chat DB. |
 | **Retry Hook** (`actor-shim/cpo_retry_hook.py`) | **New (Topology Adapter / Shim)** | In-actor `httpx` and `aiohttp` shim that stamps deterministic `X-Agent-Call-Id` headers and replays after mid-LLM suspend disconnects or `503 X-CPO-Suspended: true` [7]. | Lets unmodified synchronous harnesses survive mid-LLM suspension without crashing or duplicating LLM calls (see Appendix). |
 
 ### Router-Side Latency Hints (POC Predictor Scope)
@@ -149,7 +149,7 @@ Four concrete items bridge this POC to production rollout:
 
 ## Deploy on GKE or Reproduce the Benchmarks
 
-The full POC source, parameterized GKE manifests (`deploy/gke/01-router-predictor.yaml`, `02-cpo.yaml`, `03-open-webui-and-session-router.yaml`), live GKE benchmark runner, and Grafana dashboard (`deploy/observability/grafana-cross-plane-dashboard.json`) are published at:
+The full POC source, parameterized GKE manifests (`deploy/gke/01-router-predictor.yaml`, `02-cpo.yaml`, `03-librechat-and-session-router.yaml`), live GKE benchmark runner, and Grafana dashboard (`deploy/observability/grafana-cross-plane-dashboard.json`) are published at:
 
 - **Cross-plane POC repository:** <https://github.com/liu-cong/cross-plane-always-on-poc>
 - **Community `llm-d` demo collection:** <https://github.com/llm-d-incubation/llm-d-demos>
