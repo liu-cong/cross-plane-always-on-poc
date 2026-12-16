@@ -3,7 +3,7 @@
 Integrates cleanly into:
   1. Hermes (`sitecustomize.py` / `httpx.Client` & `httpx.AsyncClient`), via
      `CPORetryTransport`, `AsyncCPORetryTransport`, or `install_httpx_cpo_hook()`.
-  2. OpenCode (`adapter.py` `:8082` loopback proxy) and `mock_actor.py`, via
+  2. OpenCode (`adapter.py` `:8082` loopback proxy), via
      `aiohttp_post_with_cpo_retry()`.
 
 How single-actor mid-LLM suspension works without duplicate inference:
@@ -584,7 +584,7 @@ async def aiohttp_post_with_cpo_retry(
     """POST to CPO using `aiohttp.ClientSession` with mid-LLM suspend replay-retry.
 
     Returns `(status_code, response_headers, response_bytes, retry_meta)`.
-    Designed for OpenCode's `:8082` loopback proxy and `mock_actor.py`.
+    Designed for OpenCode's `:8082` loopback proxy.
     """
     if raw_body is not None and json_body is not None:
         raise CPORetryValidationError("Provide either json_body or raw_body, not both")

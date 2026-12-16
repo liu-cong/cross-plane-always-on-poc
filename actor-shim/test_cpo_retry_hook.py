@@ -1,4 +1,4 @@
-"""Tests for `cpo_retry_hook.py` and `mock_actor.py`.
+"""Tests for `cpo_retry_hook.py`.
 
 Covers:
   1. Deterministic `X-Agent-Call-Id: <session_id>:<turn_seq>:<call_seq>` generation
@@ -11,8 +11,8 @@ Covers:
      `aiohttp_post_with_cpo_retry`.
   4. Non-suspend `4xx`, `500`, and plain `503` (without `X-CPO-Suspended: true`)
      fail hard immediately with zero retries.
-  5. End-to-end `mock_actor.py` turn with simulated tool execution + CPO suspend
-     replay recovery.
+  5. Multi-call turn with `CallIdSequence` + `aiohttp_post_with_cpo_retry`
+     recovering from socket drop and `503 X-CPO-Suspended: true` replay.
 """
 
 from __future__ import annotations
@@ -51,7 +51,6 @@ from cpo_retry_hook import (  # noqa: E402
     is_cpo_suspended_response,
     is_suspend_disconnect_error,
 )
-from mock_actor import MockActorConfig, create_apps  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -360,11 +359,11 @@ def test_retry_budget_exhaustion_fails_hard() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. Live TCP server + aiohttp_post_with_cpo_retry + mock_actor end-to-end
+# 5. Live TCP server + aiohttp_post_with_cpo_retry multi-call turn end-to-end
 # ---------------------------------------------------------------------------
 
 
-def test_aiohttp_live_socket_drop_and_mock_actor_e2e() -> None:
+def test_aiohttp_live_socket_drop_and_multi_call_turn_e2e() -> None:
     async def _run() -> None:
         observed_calls: list[dict[str, Any]] = []
         call_counts_by_id: dict[str, int] = {}
@@ -486,36 +485,55 @@ def test_aiohttp_live_socket_drop_and_mock_actor_e2e() -> None:
                 assert rh.get(HEADER_CPO_REPLAY_HIT) == "true"
                 assert json.loads(rb)["id"] == "chatcmpl-tool-1"
 
-            # Full mock_actor end-to-end streaming SSE turn (2 LLM calls + 1 tool).
-            actor_cfg = MockActorConfig(
-                cpo_url=cpo_url,
-                default_actor_name="agent-mock001",
-                tool_latency_scale=0.0,
+            # Full multi-call turn via aiohttp_post_with_cpo_retry (call :1 tool_calls + call :2 final).
+            turn_retry_cfg = CPORetryConfig(
+                max_retries=5,
+                initial_backoff_seconds=0.01,
+                max_backoff_seconds=0.02,
             )
-            api_app, ready_app, _svc = create_apps(actor_cfg, retry_config=retry_cfg)
-            async with TestClient(TestServer(ready_app)) as ready_client:
-                r = await ready_client.get("/ready")
-                assert r.status == 200
+            async with aiohttp.ClientSession() as turn_sess:
+                turn_seq = CallIdSequence(default_actor_name="agent-e2e0002")
+                with turn_seq.turn_context("sess-e2e0002", actor_name="agent-e2e0002"):
+                    st1, rh1, rb1, meta1 = await aiohttp_post_with_cpo_retry(
+                        turn_sess,
+                        f"{cpo_url}/v1/chat/completions",
+                        json_body={
+                            "model": "Qwen/Qwen3-32B",
+                            "messages": [{"role": "user", "content": "Run benchmark"}],
+                        },
+                        config=turn_retry_cfg,
+                        sequence=turn_seq,
+                    )
+                    assert st1 == 200
+                    assert meta1["agent_call_id"] == "sess-e2e0002:1:1"
+                    assert meta1["attempts"] == 3
+                    assert meta1["replay_hit"] is True
+                    assert rh1.get(HEADER_CPO_REPLAY_HIT) == "true"
+                    first_payload = json.loads(rb1)
+                    assert first_payload["choices"][0]["finish_reason"] == "tool_calls"
 
-            async with TestClient(TestServer(api_app)) as actor_client:
-                resp = await actor_client.post(
-                    "/v1/chat/completions",
-                    headers={
-                        "X-Session-Id": "sess-e2e0002",
-                        "ate-target-actor": "demo/agent-e2e0002",
-                    },
-                    json={
-                        "model": "Qwen/Qwen3-32B",
-                        "stream": True,
-                        "messages": [{"role": "user", "content": "Run benchmark"}],
-                    },
-                )
-                assert resp.status == 200
-                sse_text = await resp.text()
-                assert "event: agent.tool.progress" in sse_text
-                assert "event: agent.turn.trace" in sse_text
-                assert "Benchmark completed after mid-LLM suspend replay." in sse_text
-                assert "data: [DONE]" in sse_text
+                    st2, _, rb2, meta2 = await aiohttp_post_with_cpo_retry(
+                        turn_sess,
+                        f"{cpo_url}/v1/chat/completions",
+                        json_body={
+                            "model": "Qwen/Qwen3-32B",
+                            "messages": [
+                                {"role": "user", "content": "Run benchmark"},
+                                first_payload["choices"][0]["message"],
+                                {"role": "tool", "tool_call_id": "tc-1", "content": "ok"},
+                            ],
+                        },
+                        config=turn_retry_cfg,
+                        sequence=turn_seq,
+                    )
+                    assert st2 == 200
+                    assert meta2["agent_call_id"] == "sess-e2e0002:1:2"
+                    assert meta2["attempts"] == 1
+                    final_payload = json.loads(rb2)
+                    assert (
+                        final_payload["choices"][0]["message"]["content"]
+                        == "Benchmark completed after mid-LLM suspend replay."
+                    )
 
         e2e_calls = [c for c in observed_calls if c["session_id"] == "sess-e2e0002"]
         assert [c["call_id"] for c in e2e_calls] == [

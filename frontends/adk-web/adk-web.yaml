@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adk-agent-code
+  labels:
+    app.kubernetes.io/name: adk-web
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+data:
+  __init__.py: |
+    from . import agent  # noqa: F401
+  agent.py: |
+    """Always-On agent adapter for Google ADK Web."""
+
+    from __future__ import annotations
+
+    import json
+    import os
+    from typing import Any, AsyncGenerator
+
+    import httpx
+    from google.adk.agents import BaseAgent
+    from google.adk.agents.invocation_context import InvocationContext
+    from google.adk.events import Event
+    from google.genai import types
+
+    DEFAULT_ROUTER_URL = "http://session-router:8090/v1/chat/completions"
+
+
+    def _extract_text(content: types.Content | None) -> str:
+        if content is None or not content.parts:
+            return ""
+        return "\n".join(part.text for part in content.parts if part.text).strip()
+
+
+    def _build_messages(ctx: InvocationContext) -> list[dict[str, str]]:
+        messages: list[dict[str, str]] = []
+        for ev in ctx.session.events:
+            text = _extract_text(ev.content)
+            if not text:
+                continue
+            role = "user" if ev.author == "user" else "assistant"
+            messages.append({"role": role, "content": text})
+
+        latest_user = _extract_text(ctx.user_content)
+        if not latest_user:
+            raise ValueError("User message content is empty")
+        if not messages or messages[-1] != {"role": "user", "content": latest_user}:
+            messages.append({"role": "user", "content": latest_user})
+        return messages
+
+
+    class AlwaysOnAgent(BaseAgent):
+        """Minimal ADK BaseAgent forwarding sessions to session-router."""
+
+        router_url: str = os.environ.get("SESSION_ROUTER_URL", DEFAULT_ROUTER_URL)
+        actor_model: str = os.environ.get("ACTOR_MODEL", "hermes-interactive")
+        timeout_seconds: float = float(os.environ.get("ROUTER_TIMEOUT_SECONDS", "300"))
+
+        async def _run_async_impl(
+            self, ctx: InvocationContext
+        ) -> AsyncGenerator[Event, None]:
+            session_id = (ctx.session.id or "").strip()
+            if not session_id:
+                raise ValueError("ADK session id is required for session-router routing")
+
+            payload = {
+                "model": self.actor_model,
+                "messages": _build_messages(ctx),
+                "stream": False,
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "X-Session-Id": session_id,
+            }
+
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                resp = await client.post(self.router_url, json=payload, headers=headers)
+                if resp.status_code != 200:
+                    raise RuntimeError(
+                        f"session-router returned HTTP {resp.status_code}: {resp.text[:500]}"
+                    )
+                data: dict[str, Any] = resp.json()
+
+            choices = data.get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise RuntimeError(f"session-router response missing choices: {data!r}")
+            reply_text = str(choices[0].get("message", {}).get("content") or "").strip()
+            if not reply_text:
+                raise RuntimeError(f"session-router returned empty reply: {data!r}")
+
+            metadata: dict[str, Any] = {
+                "session_id": session_id,
+                "actor_model": self.actor_model,
+                "router_url": self.router_url,
+            }
+            if trace_hdr := resp.headers.get("X-Agent-Turn-Trace"):
+                try:
+                    metadata["turn_trace"] = json.loads(trace_hdr)
+                except json.JSONDecodeError:
+                    metadata["turn_trace_raw"] = trace_hdr[:500]
+
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text=reply_text)],
+                ),
+                turn_complete=True,
+                custom_metadata=metadata,
+            )
+
+
+    root_agent = AlwaysOnAgent(
+        name="always_on_agent",
+        description=(
+            "Always-On Sandbox agent backed by persistent gVisor actors and "
+            "open-weight models via session-router and llm-d."
+        ),
+    )
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adk-web
+  labels:
+    app: adk-web
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: adk-web
+  template:
+    metadata:
+      labels:
+        app: adk-web
+    spec:
+      containers:
+        - name: adk-web
+          image: ${ADK_WEB_IMAGE}
+          command:
+            - /bin/sh
+            - -lc
+            - |
+              set -eu
+              pip install --no-cache-dir google-adk==2.16.1 httpx
+              exec adk web --host 0.0.0.0 --port 8000 --no-reload --no_use_local_storage /app/agents
+          env:
+            - name: SESSION_ROUTER_URL
+              value: "http://session-router.${NAMESPACE}.svc.cluster.local:8090/v1/chat/completions"
+            - name: ACTOR_MODEL
+              value: "${ACTOR_TEMPLATE}"
+            - name: ROUTER_TIMEOUT_SECONDS
+              value: "300"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /list-apps
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /list-apps
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /list-apps
+              port: http
+            periodSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          volumeMounts:
+            - name: agent-code
+              mountPath: /app/agents/always_on_agent
+              readOnly: true
+      volumes:
+        - name: agent-code
+          configMap:
+            name: adk-agent-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adk-web
+  labels:
+    app: adk-web
+    app.kubernetes.io/part-of: cross-plane-always-on-poc
+spec:
+  type: ClusterIP
+  selector:
+    app: adk-web
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP

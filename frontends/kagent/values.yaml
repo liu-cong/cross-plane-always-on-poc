@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Helm values for kagent (v0.10.7, CNCF Sandbox, Apache-2.0) fronting session-router.
+rbac:
+  namespaces:
+    - ${KAGENT_NAMESPACE}
+
+database:
+  postgres:
+    bundled:
+      enabled: true
+      storage: 500Mi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+ui:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+kagent-tools:
+  enabled: false
+
+providers:
+  default: openAI
+  openAI:
+    provider: OpenAI
+    model: "${ACTOR_TEMPLATE}"
+    apiKeySecretRef: kagent-openai
+    apiKeySecretKey: OPENAI_API_KEY
+    apiKey: "unused-byo-agent"

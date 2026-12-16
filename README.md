@@ -91,15 +91,17 @@ cross-plane-always-on-poc/
 |   |-- predictor_test.go           # Unit and holdout verification tests
 |   |-- Dockerfile                  # Multi-stage distroless image for GKE deployment
 |   `-- cmd/router-predictor-proxy/ # Standalone HTTP proxy (:8086)
-|-- actor-shim/                     # In-actor transparent retry hook and local mock actor
+|-- actor-shim/                     # In-actor transparent retry hook (cpo_retry_hook.py)
 |   |-- cpo_retry_hook.py           # httpx / aiohttp X-Agent-Call-Id transport and suspend retry
-|   |-- mock_actor.py               # Local single-actor harness (:8087 API, :8088 ready)
 |   `-- test_cpo_retry_hook.py      # Pytest suite for retry, validation, and replay behavior
 |-- session-router/                 # Headless OpenAI-compatible Session Router (for LibreChat)
 |   |-- server.py                   # GET /v1/models, POST /v1/chat/completions, IdleSuspender, /api/cpo/* (:8090)
 |   |-- test_session_router.py      # Pytest suite for OpenAI endpoints, tool progress, IdleSuspender, xplane proxy
 |   |-- Dockerfile                  # Container image for GKE deployment
 |   `-- requirements.txt            # Python runtime dependencies
+|-- frontends/                      # Optional alternative UI recipes (kagent A2A + Google ADK Web)
+|   |-- adk-web/                    # AlwaysOnAgent(BaseAgent) wrapper + Kubernetes manifests
+|   `-- kagent/                     # A2A v0.3 bridge + kagent Helm values + Agent CR
 |-- bench/                          # Live GKE bench, offline ablation, and chart generators
 |   |-- run_live_gke_capacity_bench.py # Live GKE 12-cell fixed-capacity concurrent-session benchmark
 |   |-- generate_live_gke_charts.py # Generates live GKE PNG charts strictly from live_gke_capacity_results.json
@@ -115,14 +117,10 @@ cross-plane-always-on-poc/
 |   |   `-- deploy.sh
 |   `-- observability/
 |       `-- grafana-cross-plane-dashboard.json  # Prometheus + Grafana dashboard for vLLM, EPP, Substrate, xplane
-|-- scripts/
-|   `-- run_local_demo.sh           # One-command local 4-service stack (+ optional --with-librechat)
 `-- docs/
     |-- images/                     # Publication-grade architecture and sequence PNG diagrams
     |-- user_guide.md               # Detailed operational walkthrough, API ref, and troubleshooting
-    |-- tech_report.md              # Full technical report with live GKE benchmark and offline sensitivity sweeps
-    |-- blog_post_1_always_on_agent.md # Part 1 blog post: cloud-hosted always-on sandboxed agent & idle suspend
-    `-- blog_post_2_cross_plane.md  # Part 2 blog post: cross-plane optimization & live GKE capacity results
+    `-- tech_report.md              # Full technical report with live GKE benchmark and offline sensitivity sweeps
 ```
 
 ## Prerequisites
@@ -132,20 +130,6 @@ cross-plane-always-on-poc/
 - **Python 3.11+** and **`uv`** (`~/.local/bin/uv` or in `PATH`)
 - **TraceLab `v0.0.2` replay dataset** (`replay_sessions.jsonl`; set `DATASET_PATH=/path/to/replay_sessions.jsonl`, defaults to `$HOME/projects/benchmarks/run-20261208-kv-demotion-poc/data/replay_sessions.jsonl`)
 - **For GKE deployment and live benchmark only:** `kubectl`, `kubectl-ate`, `envsubst`, container images pushed to your registry, and valid `gcloud auth login` credentials
-
-## Quickstart: One-Command Local Demo
-
-Start all four services (`router-predictor-proxy`, shared `xplane` in Topology 1 mode, `mock_actor.py`, and headless `session-router`) with automatic cleanup on `Ctrl+C`:
-
-```bash
-./scripts/run_local_demo.sh
-```
-
-Once the readiness banner prints:
-
-1. **Connect LibreChat (MIT, optional):** Pass `--with-librechat` (or `START_LIBRECHAT=1`) if Docker is available to launch MongoDB + LibreChat on **`http://localhost:3080`** configured via `librechat.yaml` (`endpoints.custom` pointed at `http://127.0.0.1:8090/v1` with `X-Session-Id: {{LIBRECHAT_BODY_CONVERSATIONID}}`).
-2. **Or call the OpenAI API directly:** Query `GET http://127.0.0.1:8090/v1/models` and send streaming `POST http://127.0.0.1:8090/v1/chat/completions` turns with `X-Session-Id: demo-session-1`.
-3. **Inspect live cross-plane telemetry:** Toggle Plane A/B live via `POST http://127.0.0.1:9090/v1alpha/config` (or `/api/cpo/config`), read counters from `/v1alpha/metrics`, stream SSE decisions from `/v1alpha/events`, and import [`deploy/observability/grafana-cross-plane-dashboard.json`](deploy/observability/grafana-cross-plane-dashboard.json) into Grafana.
 
 ## Running Tests and Benchmarks
 
@@ -177,19 +161,31 @@ Validate rendered manifests before touching any cluster:
 ./deploy/gke/deploy.sh --dry-run
 ```
 
-Deploy to a cluster with Agent Substrate and `llm-d` installed (`01-router-predictor.yaml`, `02-cpo.yaml`, and `03-librechat-and-session-router.yaml`):
+Deploy to a cluster with Agent Substrate and `llm-d` installed (default frontend **LibreChat** via `01-router-predictor.yaml`, `02-cpo.yaml`, and `03-librechat-and-session-router.yaml`):
 
 ```bash
 ./deploy/gke/deploy.sh
 kubectl -n llm-d-agent-substrate port-forward svc/librechat 3080:3080
 ```
 
-> **Status:** The live cross-plane stack (`xplane`, `router-predictor-proxy`, `xplane-bench-pool`, `agent-substrate-epp`, and `2x gpu-vllm-decode`) has been deployed and validated end-to-end on GKE (`llmd-substrate-poc`, `europe-west4-a`, atespace `xplane-bench`), producing the 12-cell capacity sweep in [`bench/results/live_gke_capacity_results.json`](bench/results/live_gke_capacity_results.json). See [User Guide section 7](docs/user_guide.md#7-deploying-to-gke) for cluster prerequisites and rollout flags.
+Optional alternative frontends (**kagent** and **Google ADK Web**) are also included under [`frontends/`](frontends/) and deploy on top of `session-router`:
+
+```bash
+# kagent (CNCF Sandbox, Apache-2.0): A2A v0.3 BYO Agent CR + Helm
+./deploy/gke/deploy.sh --frontend kagent --dry-run
+./deploy/gke/deploy.sh --frontend kagent
+kubectl -n "${KAGENT_NAMESPACE:-kagent}" port-forward svc/kagent-ui 8082:8080
+
+# Google ADK Web (Apache-2.0): BaseAgent wrapper (ctx.session.id -> X-Session-Id)
+./deploy/gke/deploy.sh --frontend adk-web --dry-run
+./deploy/gke/deploy.sh --frontend adk-web
+kubectl -n "${ADK_NAMESPACE:-llm-d-agent-substrate}" port-forward svc/adk-web 8083:8000
+```
+
+> **Status:** The live cross-plane stack (`xplane`, `router-predictor-proxy`, `xplane-bench-pool`, `agent-substrate-epp`, and `2x gpu-vllm-decode`) has been deployed and validated end-to-end on GKE (`llmd-substrate-poc`, `europe-west4-a`, atespace `xplane-bench`), producing the 12-cell capacity sweep in [`bench/results/live_gke_capacity_results.json`](bench/results/live_gke_capacity_results.json). See [User Guide section 6](docs/user_guide.md#6-deploying-to-gke) for cluster prerequisites and rollout flags.
 
 ## Documentation
 
-- [Blog Post 1: Cloud-Hosted Always-On Coding Agent](docs/blog_post_1_always_on_agent.md): end-to-end architecture with LibreChat (MIT), headless `session-router`, Agent Substrate, `llm-d`, automatic `IdleSuspender`, and a live E2E multi-turn screenshot.
-- [Blog Post 2: Cross-Plane Optimization on Fixed Hardware](docs/blog_post_2_cross_plane.md): `xplane` dual-plane coordination, live GKE 12-cell capacity benchmark results, complementary offline HBM sweeps, and single-actor mid-LLM suspension appendix.
 - [User Guide](docs/user_guide.md): step-by-step UI walkthrough, API and header reference, benchmark reproduction, harness integration, GKE deployment, and troubleshooting.
 - [Technical Report](docs/tech_report.md): live GKE fixed-capacity benchmark, production discoveries, architecture, complementary offline TraceLab sensitivity sweeps, and follow-ups.
 
@@ -209,7 +205,7 @@ Each metric and contract claim above maps to a primary source.
 | TraceLab `v0.0.2` dataset | <https://github.com/uw-syfi/TraceLab/releases/tag/v0.0.2>; replay corpus `replay_sessions.jsonl` (SHA-256 `47c35596add1b26f1b0fc500f77ac0ee4857e9382d9c7e91130f56d9d7432564`) |
 | Shared `xplane` commit `5be62400` | <https://github.com/liu-cong/xplane/commit/5be6240099fd589b35eebc094f8f25cb49ec4879> |
 | Topology 1 flags, replay flow, prewarm modes | [`examples/in-actor-replay/README.md`](https://github.com/liu-cong/xplane/blob/5be6240099fd589b35eebc094f8f25cb49ec4879/examples/in-actor-replay/README.md), [`docs/architecture.md`](https://github.com/liu-cong/xplane/blob/5be6240099fd589b35eebc094f8f25cb49ec4879/docs/architecture.md) section 1.5, and manifest [`xplane-topo1.yaml`](https://github.com/liu-cong/xplane/blob/5be6240099fd589b35eebc094f8f25cb49ec4879/examples/in-actor-replay/xplane-topo1.yaml) |
-| Exact `xplane` flags used here | [`scripts/run_local_demo.sh`](scripts/run_local_demo.sh) and [`deploy/gke/02-cpo.yaml`](deploy/gke/02-cpo.yaml) |
+| Exact `xplane` flags used here | [`deploy/gke/02-cpo.yaml`](deploy/gke/02-cpo.yaml) |
 | POC-only advisory headers and predictor endpoints | [`router-plugin/epp_plugin.go`](router-plugin/epp_plugin.go) |
 | `X-Agent-Call-Id` stamping and suspend retry | [`actor-shim/cpo_retry_hook.py`](actor-shim/cpo_retry_hook.py) |
 | `tunnel.Deactivate()` before checkpoint | [`cmd/ateworker-gvisor/main.go` line 850](https://github.com/agent-substrate/substrate/blob/v1.0.0/cmd/ateworker-gvisor/main.go#L850) in Agent Substrate `v1.0.0` |
